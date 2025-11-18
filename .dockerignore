@@ -1,0 +1,13 @@
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+*.db
+.env*
+docker/certs/*
+.vscode
+.git
+.gitignore
+.env.dev
+.env.staging
+.env.prod
