@@ -229,6 +229,25 @@ Restart:
 docker compose down
 docker compose up -d --build
 ```
+## 6. Design Decisions
+
+A detailed breakdown of architecture choices, trade offs, and improvement plans is available in this document:
+
+👉 **See full design document:**  
+**[DESIGN_DECISIONS.md](./Design_Decisions.md)**
+
+This includes decisions about:  
+- nginx  
+- self signed certificates  
+- Docker compose  
+- CI/CD  
+- health checks  
+- environment management  
+- future improvements  
+
+---
+
+
 
 ---
 
