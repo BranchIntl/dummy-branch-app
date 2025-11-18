@@ -1,9 +1,25 @@
 from flask import Flask
 
 from .config import Config
+from flask import jsonify
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+# import your db instance; adjust if named differently
+from .models import db
+
 
 def create_app() -> Flask:
     app = Flask(__name__)
+    @app.route("/health")
+    def health():
+        try:
+            with db.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return jsonify(status="ok"), 200
+        except SQLAlchemyError as e:
+            return jsonify(status="error", reason=str(e)), 500
+    
+
     app.config.from_object(Config())
 
     # Lazy imports to avoid circular deps during app init
