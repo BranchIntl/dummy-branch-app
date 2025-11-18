@@ -1,60 +1,234 @@
-# Flask Microloans API + Postgres (Docker)
+# Branch Loan API - Containerized with HTTPS, Nginx, Postgres, and CI/CD
 
-Minimal REST API for microloans, built with Flask, SQLAlchemy, Alembic, and PostgreSQL (via Docker Compose).
+This project provides a production style local environment for the Branch Loan API. It includes Docker based containerization, HTTPS through nginx reverse proxy, Postgres integration, a DB aware health endpoint, and a GitHub Actions based CI pipeline.
 
-## Quick start
+
+
+---
+
+## 1. Run the Application Locally
+
+### Requirements  
+- Docker and Docker Compose  
+- WSL (Ubuntu)  
+- Windows host file access  
+- OpenSSL (included in WSL)
+
+---
+
+### Step 1: Generate HTTPS certificates
+
+These files are for local use only. They are not committed to the repository.
 
 ```bash
-# 1) Build and start services
+mkdir -p docker/certs
+
+openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout docker/certs/branchloans.key \
+  -out docker/certs/branchloans.crt \
+  -subj "/CN=branchloans.com/O=BranchLocal"
+```
+
+Check files:
+```bash
+ls docker/certs
+```
+
+---
+
+### Step 2: Add hosts entry on Windows
+
+Open PowerShell as Administrator:
+
+```powershell
+Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "`n127.0.0.1 branchloans.com"
+Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "::1 branchloans.com"
+```
+
+---
+
+### Step 3: Use the development environment file
+
+```bash
+ln -sf .env.dev .env
+```
+
+---
+
+### Step 4: Start the application
+
+```bash
 docker compose up -d --build
-
-# 2) Run DB migrations
-docker compose exec api alembic upgrade head
-
-# 3) Seed dummy data (idempotent)
-docker compose exec api python scripts/seed.py
-
-# 4) Hit endpoints
-curl http://localhost:8000/health
-curl http://localhost:8000/api/loans
 ```
 
-## Configuration
+---
 
-See `.env.example` for env vars. By default:
-- `DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/microloans`
-- API listens on `localhost:8000`.
+### Step 5: Run migrations
 
-## API
-
-- GET `/health` → `{ "status": "ok" }`
-- GET `/api/loans` → list all loans
-- GET `/api/loans/:id` → get loan by id
-- POST `/api/loans` → create loan (status defaults to `pending`)
-
-Example create:
 ```bash
-curl -X POST http://localhost:8000/api/loans \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "borrower_id": "usr_india_999",
-    "amount": 12000.50,
-    "currency": "INR",
-    "term_months": 6,
-    "interest_rate_apr": 24.0
-  }'
+docker compose exec api alembic upgrade head
 ```
 
-- GET `/api/stats` → aggregate stats: totals, avg, grouped by status/currency.
+---
 
-## Development
+### Step 6: Test the health endpoint
 
-- App entrypoint: `wsgi.py` (`wsgi:app`)
-- Flask app factory: `app/__init__.py`
-- Models: `app/models.py`
-- Migrations: `alembic/`
+Self signed certs require -k in curl.
 
-## Notes
+```bash
+curl -k https://branchloans.com/health --resolve "branchloans.com:443:127.0.0.1"
+```
 
-- Amounts are validated server-side (0 < amount ≤ 50000).
-- No authentication for this prototype.
+Expected response:
+```
+{"status": "ok"}
+```
+
+---
+
+### Step 7: Open in browser
+
+Navigate to:
+
+```
+https://branchloans.com
+```
+
+Proceed through the certificate warning.
+
+---
+
+## 2. Switching Environments
+
+This project uses environment specific configuration stored in three files.
+
+| File | Purpose |
+|------|---------|
+| .env.dev | Local development |
+| .env.staging | Staging configuration |
+| .env.prod | Production configuration |
+
+To switch:
+
+Staging:
+```bash
+ln -sf .env.staging .env
+```
+
+Production:
+```bash
+ln -sf .env.prod .env
+```
+
+Restart:
+
+```bash
+docker compose down
+docker compose up -d --build
+```
+
+---
+
+## 3. Environment Variables Explained
+
+| Variable | Description |
+|----------|------------|
+| FLASK_ENV | Flask environment mode |
+| LOG_LEVEL | Log verbosity |
+| POSTGRES_USER | Database user |
+| POSTGRES_PASSWORD | Database password |
+| POSTGRES_DB | Database name |
+| DATABASE_URL | SQLAlchemy connection string |
+| ENV | Environment name (dev, staging, production) |
+
+---
+
+## 4. CI and CD Pipeline Overview
+
+The CI pipeline uses GitHub Actions.
+
+### Test Stage
+- Installs Python  
+- Installs dependencies  
+- Runs pytest if available  
+
+### Build and Scan Stage
+- Builds Docker image  
+- Scans image using Trivy  
+- Fails on HIGH or CRITICAL vulnerabilities  
+
+### Push Stage
+- Runs only on pushes to main  
+- Pushes Docker images to GHCR  
+- Tags include:
+  - latest  
+  - sha commit tag  
+
+This ensures quality, security, and consistent container builds.
+
+---
+
+## 5. Architecture Diagram
+
+```
+                         Client Browser
+               https://branchloans.com (HTTPS)
+                               |
+                               v
+                       NGINX Reverse Proxy
+                       TLS Termination Layer
+                               |
+                               v
+                      Loan API (Flask App)
+                               |
+                               v
+                         PostgreSQL Database
+```
+
+---
+
+## 6. Troubleshooting Guide
+
+### Nginx fails to start
+Check:
+```bash
+docker compose logs nginx
+```
+Fix: Ensure certificate files exist in docker/certs and volume paths are correct.
+
+---
+
+### API cannot connect to DB
+Check:
+```bash
+docker compose logs api
+```
+Fix: Check DB logs:
+```bash
+docker compose logs db
+```
+
+---
+
+### Browser certificate warning
+Expected due to self-signed certificate. Click Advanced then Proceed.
+
+---
+
+### Health check failing
+Run migrations:
+```bash
+docker compose exec api alembic upgrade head
+```
+
+---
+
+### Changes not updating
+Restart:
+```bash
+docker compose down
+docker compose up -d --build
+```
+
+---
+
