@@ -59,14 +59,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Debug GITHUB refs (temporary; remove later)
-        run: |
-          echo "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME"
-          echo "GITHUB_REF=$GITHUB_REF"
-          echo "GITHUB_REF_NAME=${GITHUB_REF##*/}"
-          echo "GITHUB_HEAD_REF=$GITHUB_HEAD_REF"
-          echo "GITHUB_BASE_REF=$GITHUB_BASE_REF"
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -108,7 +100,6 @@ jobs:
 
       - name: Install Trivy CLI
         run: |
-          # install Trivy binary (pin version)
           TRIVY_VERSION="0.65.0"
           curl -sfL https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
             | sudo tar -xz -C /usr/local/bin trivy
@@ -118,9 +109,8 @@ jobs:
         run: |
           IMAGE="${{ steps.prep_image.outputs.image_full }}"
           echo "Scanning image: $IMAGE"
-          # Run scan and write JSON output
           trivy image --severity CRITICAL,HIGH --format json --output trivy-result.json "$IMAGE" || true
-          echo "Trivy scan completed — checking for CRITICAL vulnerabilities..."
+          echo "Checking for CRITICAL vulnerabilities..."
           if jq '.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")' trivy-result.json | grep -q .; then
             echo "::error ::CRITICAL vulnerability found — failing the pipeline"
             jq '.' trivy-result.json
@@ -130,34 +120,36 @@ jobs:
             jq '.Results[]?.Vulnerabilities[]?' trivy-result.json || true
           fi
 
-      # login (already in your workflow)
-      - name: Login to GHCR
+      - name: Login to GHCR (only on push events)
         if: ${{ github.event_name == 'push' }}
         uses: docker/login-action@v2
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      
-      # tag the locally-built image with the GHCR name and push
+
       - name: Tag and push to GHCR (only on push)
         if: ${{ github.event_name == 'push' }}
         run: |
-          # built image currently: owner/repo:SHA (no registry). Create GHCR full name:
-          GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}"
-          GHCR_IMAGE_BRANCH="ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ steps.prep_image.outputs.branch_tag }}"
-          echo "Tagging local image ${{ steps.prep_image.outputs.image_full }} -> $GHCR_IMAGE"
-          docker tag "${{ steps.prep_image.outputs.image_full }}" "$GHCR_IMAGE"
-          docker tag "${{ steps.prep_image.outputs.image_full }}" "$GHCR_IMAGE_BRANCH"
-          docker push "$GHCR_IMAGE"
-          docker push "$GHCR_IMAGE_BRANCH"
+          LOCAL_IMAGE="${{ steps.prep_image.outputs.image_full }}"
+          GHCR_BASE="ghcr.io/${{ steps.prep_image.outputs.image_base }}"
+          GHCR_SHA="$GHCR_BASE:${{ github.sha }}"
+          GHCR_BRANCH="$GHCR_BASE:${{ steps.prep_image.outputs.branch_tag }}"
 
+          echo "Local image: $LOCAL_IMAGE"
+          echo "GHCR_SHA: $GHCR_SHA"
+          echo "GHCR_BRANCH: $GHCR_BRANCH"
+
+          docker tag "$LOCAL_IMAGE" "$GHCR_SHA"
+          docker tag "$LOCAL_IMAGE" "$GHCR_BRANCH"
+
+          docker push "$GHCR_SHA"
+          docker push "$GHCR_BRANCH"
 
   deploy-dev:
     name: Deploy to Development
     needs: build
     runs-on: ubuntu-latest
-    # run on push to develop OR push to feature/devops OR when a PR targets develop
     if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'develop') }}
     environment: env.dev
     steps:
@@ -187,7 +179,6 @@ jobs:
       - name: Deploy
         run: |
           echo "Deploying to DEV..."
-          # Example docker run command (adjust to your infra)
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
           docker run --rm -d app:latest
 
@@ -195,7 +186,6 @@ jobs:
     name: Deploy to Staging
     needs: build
     runs-on: ubuntu-latest
-    # run on push to staging OR push to feature/devops OR when a PR targets staging
     if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'staging') }}
     environment: env.staging
     steps:
@@ -231,9 +221,7 @@ jobs:
     name: Deploy to Production
     needs: build
     runs-on: ubuntu-latest
-    # run on push to main OR push to feature/devops OR when a PR targets main
     if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
-    # keep your environment name (env.prod) so you can require manual approvals in Settings → Environments → env.prod
     environment: env.prod
     steps:
       - name: Checkout
