@@ -13,18 +13,15 @@ permissions:
 
 env:
   DOCKERFILE_PATH: ./Dockerfile
-  IMAGE_BASE: ${{ toLower(github.repository_owner) }}/dummy-branch-app
 
 jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@v4
         with:
           python-version: "3.11"
 
@@ -34,38 +31,35 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
       - name: Run tests
-        id: tests
         run: |
           if command -v pytest >/dev/null 2>&1; then
             pytest -q
           elif [ -f package.json ]; then
             npm ci && npm test
           else
-            echo "No tests found / custom test command required"
-
+            echo "No tests found"
+  
   build:
-    name: Build image
+    name: Build & Scan
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up QEMU (for buildx)
-        uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Prepare Docker tag (lowercase image & branch tag)
-        id: prep
+      - name: Prepare lowercase image name
+        id: prep_image
         run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_BASE="$OWNER/dummy-branch-app"
           BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
-          IMAGE_FULL="${{ env.IMAGE_BASE }}:${{ github.sha }}"
-          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
-          echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
+          echo "image_base=$IMAGE_BASE" >> $GITHUB_OUTPUT
+          echo "branch_tag=$BRANCH_TAG" >> $GITHUB_OUTPUT
+          echo "image_full=$IMAGE_BASE:${{ github.sha }}" >> $GITHUB_OUTPUT
 
-      - name: Build Docker image and load locally
+      - name: Build Docker image
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -73,18 +67,18 @@ jobs:
           push: false
           load: true
           tags: |
-            ${{ steps.prep.outputs.image }}
-            ${{ env.IMAGE_BASE }}:${{ steps.prep.outputs.tag }}
+            ${{ steps.prep_image.outputs.image_full }}
+            ${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run Trivy vulnerability scanner
+      - name: Run Trivy scan
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ${{ steps.prep.outputs.image }}
-          format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
+          image-ref: ${{ steps.prep_image.outputs.image_full }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: 0  # change to 1 to fail pipeline on vulnerabilities
 
   deploy-dev:
     name: Deploy to Development
@@ -93,10 +87,9 @@ jobs:
     if: github.ref == 'refs/heads/develop'
     environment: development
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Create .env.dev file
+      - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev
           echo "DB_USER=${{ secrets.DB_USER }}" >> .env.dev
@@ -105,10 +98,8 @@ jobs:
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
           echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
 
-      - name: Deploy to Development
-        run: |
-          echo "Deploying to Development environment..."
-          # Add your deployment commands here
+      - name: Deploy
+        run: echo "Deploying to DEV..."
 
   deploy-staging:
     name: Deploy to Staging
@@ -117,37 +108,26 @@ jobs:
     if: github.ref == 'refs/heads/staging'
     environment: staging
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Login to GitHub Container Registry
+      - name: Login to GHCR
         uses: docker/login-action@v2
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare Docker tag (lowercase)
-        id: prep_staging
-        run: |
-          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
-          IMAGE_FULL="ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
-          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
-          echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
-
-      - name: Build and push to registry (staging)
+      - name: Build & Push to GHCR
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}
-            ghcr.io/${{ env.IMAGE_BASE }}:staging
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ github.sha }}
+            ghcr.io/${{ steps.prep_image.outputs.image_base }}:staging
 
-      - name: Create .env.staging file
+      - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging
           echo "DB_USER=${{ secrets.DB_USER }}" >> .env.staging
@@ -155,10 +135,8 @@ jobs:
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
 
-      - name: Deploy to Staging
-        run: |
-          echo "Deploying to Staging environment..."
-          # Add your deployment commands here
+      - name: Deploy
+        run: echo "Deploying to STAGING..."
 
   deploy-prod:
     name: Deploy to Production
@@ -167,38 +145,27 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: production
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Login to GitHub Container Registry
+      - name: Login to GHCR
         uses: docker/login-action@v2
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare Docker tag (lowercase)
-        id: prep_prod
-        run: |
-          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
-          IMAGE_FULL="ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
-          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
-          echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
-
-      - name: Build and push to registry (production)
+      - name: Build & Push to GHCR
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}
-            ghcr.io/${{ env.IMAGE_BASE }}:latest
-            ghcr.io/${{ env.IMAGE_BASE }}:${{ steps.prep_prod.outputs.tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ github.sha }}
+            ghcr.io/${{ steps.prep_image.outputs.image_base }}:latest
+            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
 
-      - name: Create .env.prod file
+      - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod
           echo "DB_USER=${{ secrets.DB_USER }}" >> .env.prod
@@ -206,8 +173,5 @@ jobs:
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
 
-      - name: Deploy to Production
-        run: |
-          echo "Deploying to Production environment..."
-          echo "Image pushed: ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
-          # Add your deployment commands here
+      - name: Deploy
+        run: echo "Deploying to PROD..."
