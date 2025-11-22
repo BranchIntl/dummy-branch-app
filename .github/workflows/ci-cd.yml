@@ -202,7 +202,6 @@ jobs:
           done
           echo "Health check failed after retries. Failing job."
           exit 1
->>>>>>> e5b213a7f387e6c09082927d855bb9b0ce63d52b
 
   deploy-staging:
     name: Deploy to Staging
@@ -238,8 +237,7 @@ jobs:
           echo "Deploying to STAGING..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
           docker run --rm -d app:staging
-<<<<<<< HEAD
-=======
+
 
       - name: Post-deploy health check (STAGING)
         env:
@@ -261,7 +259,7 @@ jobs:
           done
           echo "Health check failed after retries. Failing job."
           exit 1
->>>>>>> e5b213a7f387e6c09082927d855bb9b0ce63d52b
+
 
   deploy-prod:
     name: Deploy to Production
@@ -297,8 +295,7 @@ jobs:
           echo "Deploying to PROD..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
           docker run --rm -d app:prod
-<<<<<<< HEAD
-=======
+
 
       - name: Post-deploy health check (PROD)
         env:
@@ -320,4 +317,3 @@ jobs:
           done
           echo "Health check failed after retries. Failing job."
           exit 1
->>>>>>> e5b213a7f387e6c09082927d855bb9b0ce63d52b
