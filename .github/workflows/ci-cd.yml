@@ -181,8 +181,6 @@ jobs:
           echo "Deploying to DEV..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
           docker run --rm -d app:latest
-<<<<<<< HEAD
-=======
 
       - name: Post-deploy health check (DEV)
         env:
