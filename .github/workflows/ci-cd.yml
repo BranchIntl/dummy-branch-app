@@ -13,6 +13,8 @@ permissions:
 
 env:
   DOCKERFILE_PATH: ./Dockerfile
+  # IMAGE_BASE uses lowercase owner to ensure valid docker/OCI references.
+  IMAGE_BASE: ${{ toLower(github.repository_owner) }}/dummy-branch-app
 
 jobs:
   # 1) Test job - run tests and stop on failure
@@ -42,9 +44,8 @@ jobs:
             npm ci && npm test
           else
             echo "No tests found / custom test command required"
-          fi
 
-  # 2) Build job - build the Docker image
+  # 2) Build job - build the Docker image (and run Trivy scan)
   build:
     name: Build image
     needs: test
@@ -59,11 +60,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Prepare Docker tag
+      - name: Prepare Docker tag (lowercase image & branch tag)
         id: prep
         run: |
-          # Replace / with - in branch name for valid Docker tag
-          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
+          # Lowercase branch name & replace / with - for docker tag safety
+          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
+          IMAGE_FULL="${{ env.IMAGE_BASE }}:${{ github.sha }}"
+          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
           echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
 
       - name: Build Docker image and load locally
@@ -72,22 +75,20 @@ jobs:
           context: .
           file: ${{ env.DOCKERFILE_PATH }}
           push: false
-          load: true  # Load image into Docker daemon for scanning
+          load: true
           tags: |
-            ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-            ${{ github.repository_owner }}/dummy-branch-app:${{ steps.prep.outputs.tag }}
+            ${{ steps.prep.outputs.image }}
+            ${{ env.IMAGE_BASE }}:${{ steps.prep.outputs.tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
+          image-ref: ${{ steps.prep.outputs.image }}
           format: 'table'
-          exit-code: '0'  # Don't fail build on vulnerabilities (change to 1 for strict mode)
+          exit-code: '0'     # change to '1' to fail on vulnerabilities
           severity: 'CRITICAL,HIGH'
-
-  # 3) Security scan job removed - now part of build job
 
   # 4) Deploy to Development
   deploy-dev:
@@ -102,14 +103,14 @@ jobs:
 
       - name: Create .env.dev file
         run: |
-          cat > .env.dev << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          DATABASE_URL=${{ secrets.DATABASE_URL }}
-          EOF
+          cat > .env.dev <<EOF
+FLASK_ENV=${{ secrets.FLASK_ENV }}
+DB_USER=${{ secrets.DB_USER }}
+DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+DB_NAME=${{ secrets.DB_NAME }}
+DB_PORT=${{ secrets.DB_PORT }}
+DATABASE_URL=${{ secrets.DATABASE_URL }}
+EOF
 
       - name: Deploy to Development
         run: |
@@ -136,10 +137,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare Docker tag
-        id: prep
+      - name: Prepare Docker tag (lowercase)
+        id: prep_staging
         run: |
-          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
+          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
+          IMAGE_FULL="ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
+          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
           echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
 
       - name: Build and push to registry
@@ -149,27 +152,25 @@ jobs:
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging
+            ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}
+            ghcr.io/${{ env.IMAGE_BASE }}:staging
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Create .env.staging file
         run: |
-          cat > .env.staging << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          EOF
+          cat > .env.staging <<EOF
+FLASK_ENV=${{ secrets.FLASK_ENV }}
+DB_USER=${{ secrets.DB_USER }}
+DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+DB_NAME=${{ secrets.DB_NAME }}
+DB_PORT=${{ secrets.DB_PORT }}
+EOF
 
       - name: Deploy to Staging
         run: |
           echo "Deploying to Staging environment..."
-          # Add your deployment commands here
-          # Example: scp .env.staging user@staging-server:/path/to/app/
-          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging && docker-compose up -d'
+          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ env.IMAGE_BASE }}:staging && docker-compose up -d'
 
   # 6) Deploy to Production
   deploy-prod:
@@ -189,10 +190,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare Docker tag
-        id: prep
+      - name: Prepare Docker tag (lowercase)
+        id: prep_prod
         run: |
-          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
+          BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
+          IMAGE_FULL="ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
+          echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
           echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
 
       - name: Build and push to registry
@@ -202,26 +205,24 @@ jobs:
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:latest
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ steps.prep.outputs.tag }}
+            ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}
+            ghcr.io/${{ env.IMAGE_BASE }}:latest
+            ghcr.io/${{ env.IMAGE_BASE }}:${{ steps.prep_prod.outputs.tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Create .env.prod file
         run: |
-          cat > .env.prod << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          EOF
+          cat > .env.prod <<EOF
+FLASK_ENV=${{ secrets.FLASK_ENV }}
+DB_USER=${{ secrets.DB_USER }}
+DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+DB_NAME=${{ secrets.DB_NAME }}
+DB_PORT=${{ secrets.DB_PORT }}
+EOF
 
       - name: Deploy to Production
         run: |
           echo "Deploying to Production environment..."
-          echo "Image pushed: ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}"
-          # Add your deployment commands here
-          # Example: scp .env.prod user@prod-server:/path/to/app/
-          # Example: ssh user@prod-server 'docker pull ghcr.io/${{ github.repository_owner }}/dummy-branch-app:latest && docker-compose up -d'
+          echo "Image pushed: ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
+          # Example: ssh user@prod-server 'docker pull ghcr.io/${{ env.IMAGE_BASE }}:latest && docker-compose up -d'
