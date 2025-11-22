@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "staging", "develop" ]
+    branches: [ "main", "staging", "develop", "feature/devops" ]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
