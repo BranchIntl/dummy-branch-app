@@ -78,8 +78,6 @@ jobs:
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           IMAGE_BASE="$OWNER/dummy-branch-app"
-
-          # Determine branch name robustly:
           BRANCH_REF="${{ github.ref_name }}"
           if [ -z "$BRANCH_REF" ]; then
             BRANCH_REF="${{ github.head_ref }}"
@@ -87,7 +85,6 @@ jobs:
           if [ -z "$BRANCH_REF" ]; then
             BRANCH_REF="unknown-branch"
           fi
-
           BRANCH_TAG=$(echo "$BRANCH_REF" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
           echo "image_base=$IMAGE_BASE" >> $GITHUB_OUTPUT
           echo "branch_tag=$BRANCH_TAG" >> $GITHUB_OUTPUT
@@ -143,8 +140,8 @@ jobs:
     name: Deploy to Staging
     needs: build
     runs-on: ubuntu-latest
-    # run on push to staging OR when a PR targets staging
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'pull_request' && github.base_ref == 'staging') }}
+    # run on push to staging OR push to feature/devops OR when a PR targets staging
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'staging') }}
     environment: env.staging
     steps:
       - name: Checkout
@@ -186,8 +183,8 @@ jobs:
     name: Deploy to Production
     needs: build
     runs-on: ubuntu-latest
-    # run on push to main OR when a PR targets main
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
+    # run on push to main OR push to feature/devops OR when a PR targets main
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
     environment: env.prod
     steps:
       - name: Checkout
