@@ -5,6 +5,7 @@ on:
     branches: [ "main", "staging", "develop", "feature/devops" ]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -67,20 +68,14 @@ jobs:
       - name: Prepare lowercase image name (robust branch fallback)
         id: prep_image
         run: |
-          # Owner lowercased (docker requires lowercase)
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           IMAGE_BASE="$OWNER/dummy-branch-app"
 
           # Determine branch name robustly:
-          # - For push events: github.ref is refs/heads/<branch> and github.ref_name is set
-          # - For pull_request events: prefer github.base_ref (PR target) for deploy logic,
-          #   but for tagging we try head_ref (source) as fallback so tags make sense for PR builds.
           BRANCH_REF="${{ github.ref_name }}"
           if [ -z "$BRANCH_REF" ]; then
-            # on pull_request, github.head_ref is the source branch, base_ref is the target branch
             BRANCH_REF="${{ github.head_ref }}"
           fi
-          # fallback final safety (shouldn't be needed):
           if [ -z "$BRANCH_REF" ]; then
             BRANCH_REF="unknown-branch"
           fi
@@ -117,7 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     # run on push to develop OR when a PR targets develop
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'pull_request' && github.base_ref == 'develop') }}
-    environment: development
+    environment: env.dev
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -142,7 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     # run on push to staging OR when a PR targets staging
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/staging') || (github.event_name == 'pull_request' && github.base_ref == 'staging') }}
-    environment: staging
+    environment: env.staging
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -185,7 +180,7 @@ jobs:
     runs-on: ubuntu-latest
     # run on push to main OR when a PR targets main
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
-    environment: production
+    environment: env.prod
     steps:
       - name: Checkout
         uses: actions/checkout@v4
