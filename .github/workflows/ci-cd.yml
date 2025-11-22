@@ -100,8 +100,6 @@ jobs:
           tags: |
             ${{ steps.prep_image.outputs.image_full }}
             ${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Run Trivy scan
         uses: aquasecurity/trivy-action@master
@@ -163,8 +161,6 @@ jobs:
           tags: |
             ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
             ghcr.io/${{ needs.build.outputs.image_base }}:staging
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Create env file
         run: |
@@ -207,8 +203,6 @@ jobs:
             ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
             ghcr.io/${{ needs.build.outputs.image_base }}:latest
             ghcr.io/${{ needs.build.outputs.image_base }}:${{ needs.build.outputs.branch_tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Create env file
         run: |
