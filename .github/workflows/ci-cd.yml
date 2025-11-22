@@ -46,7 +46,7 @@ jobs:
           fi
 
   build:
-    name: Build & Scan
+    name: Build → Scan → Push (only on push events)
     needs: test
     runs-on: ubuntu-latest
 
@@ -59,7 +59,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Debug GITHUB refs (temporary, remove after verifying)
+      - name: Debug GITHUB refs (temporary; remove later)
         run: |
           echo "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME"
           echo "GITHUB_REF=$GITHUB_REF"
@@ -90,7 +90,7 @@ jobs:
           echo "branch_tag=$BRANCH_TAG" >> $GITHUB_OUTPUT
           echo "image_full=$IMAGE_BASE:${{ github.sha }}" >> $GITHUB_OUTPUT
 
-      - name: Build Docker image (load locally)
+      - name: Build Docker image (load into runner)
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -101,13 +101,52 @@ jobs:
             ${{ steps.prep_image.outputs.image_full }}
             ${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
 
-      - name: Run Trivy scan
-        uses: aquasecurity/trivy-action@master
+      - name: Install jq (for parsing trivy output)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Install Trivy CLI
+        run: |
+          # install Trivy binary (pin version)
+          TRIVY_VERSION="0.65.0"
+          curl -sfL https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin trivy
+
+      - name: Run Trivy scan (fail on CRITICAL)
+        id: trivy_scan
+        run: |
+          IMAGE="${{ steps.prep_image.outputs.image_full }}"
+          echo "Scanning image: $IMAGE"
+          # Run scan and write JSON output
+          trivy image --severity CRITICAL,HIGH --format json --output trivy-result.json "$IMAGE" || true
+          echo "Trivy scan completed — checking for CRITICAL vulnerabilities..."
+          if jq '.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")' trivy-result.json | grep -q .; then
+            echo "::error ::CRITICAL vulnerability found — failing the pipeline"
+            jq '.' trivy-result.json
+            exit 1
+          else
+            echo "No CRITICAL vulnerabilities found."
+            jq '.Results[]?.Vulnerabilities[]?' trivy-result.json || true
+          fi
+
+      - name: Login to GHCR (only on push events)
+        if: ${{ github.event_name == 'push' }}
+        uses: docker/login-action@v2
         with:
-          image-ref: ${{ steps.prep_image.outputs.image_full }}
-          format: table
-          severity: CRITICAL,HIGH
-          exit-code: 0
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GHCR (only on push events)
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          IMAGE_SHA="${{ steps.prep_image.outputs.image_full }}"
+          IMAGE_BRANCH="${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}"
+          echo "Pushing $IMAGE_SHA"
+          docker push "$IMAGE_SHA"
+          echo "Pushing $IMAGE_BRANCH"
+          docker push "$IMAGE_BRANCH"
 
   deploy-dev:
     name: Deploy to Development
@@ -119,6 +158,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull image
+        run: |
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
       - name: Create env file
         run: |
@@ -132,7 +182,9 @@ jobs:
       - name: Deploy
         run: |
           echo "Deploying to DEV..."
-          echo "Using image: ${{ needs.build.outputs.image_full }}"
+          # Example docker run command (adjust to your infra)
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
+          docker run --rm -d app:latest
 
   deploy-staging:
     name: Deploy to Staging
@@ -152,15 +204,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push to GHCR
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ${{ env.DOCKERFILE_PATH }}
-          push: true
-          tags: |
-            ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
-            ghcr.io/${{ needs.build.outputs.image_base }}:staging
+      - name: Pull image
+        run: |
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
       - name: Create env file
         run: |
@@ -173,7 +219,8 @@ jobs:
       - name: Deploy
         run: |
           echo "Deploying to STAGING..."
-          echo "Using image base: ${{ needs.build.outputs.image_base }}"
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
+          docker run --rm -d app:staging
 
   deploy-prod:
     name: Deploy to Production
@@ -181,6 +228,7 @@ jobs:
     runs-on: ubuntu-latest
     # run on push to main OR push to feature/devops OR when a PR targets main
     if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
+    # keep your environment name (env.prod) so you can require manual approvals in Settings → Environments → env.prod
     environment: env.prod
     steps:
       - name: Checkout
@@ -193,16 +241,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push to GHCR (production)
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ${{ env.DOCKERFILE_PATH }}
-          push: true
-          tags: |
-            ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
-            ghcr.io/${{ needs.build.outputs.image_base }}:latest
-            ghcr.io/${{ needs.build.outputs.image_base }}:${{ needs.build.outputs.branch_tag }}
+      - name: Pull image
+        run: |
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
       - name: Create env file
         run: |
@@ -215,4 +256,5 @@ jobs:
       - name: Deploy
         run: |
           echo "Deploying to PROD..."
-          echo "Using image: ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}"
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
+          docker run --rm -d app:prod
