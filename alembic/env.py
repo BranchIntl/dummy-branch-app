@@ -1,4 +1,8 @@
 from __future__ import annotations
+"""
+Alembic environment configuration.
+Handles migration execution in both online and offline modes.
+"""
 import os
 import sys
 from logging.config import fileConfig
