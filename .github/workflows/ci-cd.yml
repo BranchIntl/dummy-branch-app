@@ -19,9 +19,11 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v4
+      - name: Setup Python
+        uses: actions/setup-python@v4
         with:
           python-version: "3.11"
 
@@ -31,23 +33,37 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
       - name: Run tests
+        id: run_tests
+        shell: bash
         run: |
           if command -v pytest >/dev/null 2>&1; then
             pytest -q
           elif [ -f package.json ]; then
             npm ci && npm test
           else
-            echo "No tests found"
-  
+            echo "No tests found / custom test command required"
+          fi
+
   build:
     name: Build & Scan
     needs: test
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+    # expose job outputs so other jobs can reference the image name / tag
+    outputs:
+      image_base: ${{ steps.prep_image.outputs.image_base }}
+      branch_tag: ${{ steps.prep_image.outputs.branch_tag }}
+      image_full: ${{ steps.prep_image.outputs.image_full }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Prepare lowercase image name
         id: prep_image
@@ -59,7 +75,7 @@ jobs:
           echo "branch_tag=$BRANCH_TAG" >> $GITHUB_OUTPUT
           echo "image_full=$IMAGE_BASE:${{ github.sha }}" >> $GITHUB_OUTPUT
 
-      - name: Build Docker image
+      - name: Build Docker image (load locally)
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -78,7 +94,7 @@ jobs:
           image-ref: ${{ steps.prep_image.outputs.image_full }}
           format: table
           severity: CRITICAL,HIGH
-          exit-code: 0  # change to 1 to fail pipeline on vulnerabilities
+          exit-code: 0
 
   deploy-dev:
     name: Deploy to Development
@@ -87,7 +103,8 @@ jobs:
     if: github.ref == 'refs/heads/develop'
     environment: development
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Create env file
         run: |
@@ -99,7 +116,9 @@ jobs:
           echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
 
       - name: Deploy
-        run: echo "Deploying to DEV..."
+        run: |
+          echo "Deploying to DEV..."
+          echo "Using image: ${{ needs.build.outputs.image_full }}"
 
   deploy-staging:
     name: Deploy to Staging
@@ -108,7 +127,8 @@ jobs:
     if: github.ref == 'refs/heads/staging'
     environment: staging
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Login to GHCR
         uses: docker/login-action@v2
@@ -124,8 +144,10 @@ jobs:
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ github.sha }}
-            ghcr.io/${{ steps.prep_image.outputs.image_base }}:staging
+            ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
+            ghcr.io/${{ needs.build.outputs.image_base }}:staging
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Create env file
         run: |
@@ -136,7 +158,9 @@ jobs:
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
 
       - name: Deploy
-        run: echo "Deploying to STAGING..."
+        run: |
+          echo "Deploying to STAGING..."
+          echo "Using image base: ${{ needs.build.outputs.image_base }}"
 
   deploy-prod:
     name: Deploy to Production
@@ -145,7 +169,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Login to GHCR
         uses: docker/login-action@v2
@@ -154,16 +179,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push to GHCR
+      - name: Build & Push to GHCR (production)
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ github.sha }}
-            ghcr.io/${{ steps.prep_image.outputs.image_base }}:latest
-            ghcr.io/${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
+            ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
+            ghcr.io/${{ needs.build.outputs.image_base }}:latest
+            ghcr.io/${{ needs.build.outputs.image_base }}:${{ needs.build.outputs.branch_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Create env file
         run: |
@@ -174,4 +201,6 @@ jobs:
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
 
       - name: Deploy
-        run: echo "Deploying to PROD..."
+        run: |
+          echo "Deploying to PROD..."
+          echo "Using image: ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}"
