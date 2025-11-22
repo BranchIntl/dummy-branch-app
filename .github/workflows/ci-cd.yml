@@ -59,6 +59,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Debug GITHUB refs (temporary, remove after verifying)
+        run: |
+          echo "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME"
+          echo "GITHUB_REF=$GITHUB_REF"
+          echo "GITHUB_REF_NAME=${GITHUB_REF##*/}"
+          echo "GITHUB_HEAD_REF=$GITHUB_HEAD_REF"
+          echo "GITHUB_BASE_REF=$GITHUB_BASE_REF"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -110,8 +118,8 @@ jobs:
     name: Deploy to Development
     needs: build
     runs-on: ubuntu-latest
-    # run on push to develop OR when a PR targets develop
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'pull_request' && github.base_ref == 'develop') }}
+    # run on push to develop OR push to feature/devops OR when a PR targets develop
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'develop') }}
     environment: env.dev
     steps:
       - name: Checkout
