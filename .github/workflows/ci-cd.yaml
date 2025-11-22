@@ -12,7 +12,6 @@ permissions:
   id-token: write
 
 env:
-  IMAGE_REPO: ${{ github.repository_owner }}/dummy-branch-app
   DOCKERFILE_PATH: ./Dockerfile
 
 jobs:
@@ -67,8 +66,8 @@ jobs:
           file: ${{ env.DOCKERFILE_PATH }}
           push: false
           tags: |
-            ${{ env.IMAGE_REPO }}:${{ github.sha }}
-            ${{ env.IMAGE_REPO }}:${{ github.ref_name }}
+            ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
+            ${{ github.repository_owner }}/dummy-branch-app:${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -84,7 +83,7 @@ jobs:
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ${{ env.IMAGE_REPO }}:${{ github.sha }}
+          image-ref: ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
           format: 'table'
           exit-code: '1'
           severity: 'CRITICAL'
@@ -143,8 +142,8 @@ jobs:
           file: ${{ env.DOCKERFILE_PATH }}
           push: true
           tags: |
-            ghcr.io/${{ env.IMAGE_REPO }}:${{ github.sha }}
-            ghcr.io/${{ env.IMAGE_REPO }}:staging
+            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -163,7 +162,7 @@ jobs:
           echo "Deploying to Staging environment..."
           # Add your deployment commands here
           # Example: scp .env.staging user@staging-server:/path/to/app/
-          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ env.IMAGE_REPO }}:staging && docker-compose up -d'
+          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging && docker-compose up -d'
 
   # 6) Deploy to Production
   deploy-prod:
