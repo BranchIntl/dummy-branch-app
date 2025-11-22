@@ -182,6 +182,27 @@ jobs:
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
           docker run --rm -d app:latest
 
+      - name: Post-deploy health check (DEV)
+        env:
+          HEALTH_URL: ${{ secrets.DEV_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "DEV_HEALTH_URL secret is not set. Failing to avoid silent success."
+            exit 1
+          fi
+          echo "Checking health endpoint: $HEALTH_URL"
+          for i in 1 2 3 4 5 6; do
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            echo "Attempt $i: HTTP $status"
+            if [ "$status" -eq 200 ]; then
+              echo "Health check passed."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed after retries. Failing job."
+          exit 1
+
   deploy-staging:
     name: Deploy to Staging
     needs: build
@@ -217,6 +238,27 @@ jobs:
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
           docker run --rm -d app:staging
 
+      - name: Post-deploy health check (STAGING)
+        env:
+          HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "STAGING_HEALTH_URL secret is not set. Failing to avoid silent success."
+            exit 1
+          fi
+          echo "Checking health endpoint: $HEALTH_URL"
+          for i in 1 2 3 4 5 6; do
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            echo "Attempt $i: HTTP $status"
+            if [ "$status" -eq 200 ]; then
+              echo "Health check passed."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed after retries. Failing job."
+          exit 1
+
   deploy-prod:
     name: Deploy to Production
     needs: build
@@ -251,3 +293,24 @@ jobs:
           echo "Deploying to PROD..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
           docker run --rm -d app:prod
+
+      - name: Post-deploy health check (PROD)
+        env:
+          HEALTH_URL: ${{ secrets.PROD_HEALTH_URL }}
+        run: |
+          if [ -z "$HEALTH_URL" ]; then
+            echo "PROD_HEALTH_URL secret is not set. Failing to avoid silent success."
+            exit 1
+          fi
+          echo "Checking health endpoint: $HEALTH_URL"
+          for i in 1 2 3 4 5 6; do
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            echo "Attempt $i: HTTP $status"
+            if [ "$status" -eq 200 ]; then
+              echo "Health check passed."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed after retries. Failing job."
+          exit 1
