@@ -1,10 +1,7 @@
 version: "3.8"
 
 services:
-  # nginx will terminate TLS and proxy to the API. In prod
-  # make sure deploy/certs contains real certs (or use a secret manager).
   nginx:
-    # Use a stable nginx image; tag can be pinned to a digest for prod
     image: nginx:1.25-alpine
     restart: unless-stopped
     ports:
@@ -12,73 +9,68 @@ services:
       - "443:443"
     volumes:
       - ./deploy/nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./deploy/certs:/etc/nginx/certs:ro        # put production certs here (or mount from secret)
-    depends_on:
-      - api
+      - ./deploy/certs:/etc/nginx/certs:ro
+    env_file:
+      - .env
     networks:
       - branchnet
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
-        max-file: "5"
+        max-file: "3"
 
   db:
     image: postgres:16
     restart: unless-stopped
     env_file:
-      - .env.prod
+      - .env
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME}
-    # Keep DB data durable and separate on host
     volumes:
-      - db_data:/var/lib/postgresql/data
+      - db_data_prod:/var/lib/postgresql/data
       - db_backups:/var/backups/postgresql
     ports:
-      - "${DB_PORT:-5432}:5432"   # expose only if necessary for ops
+      - "${DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
       interval: 10s
       timeout: 5s
       retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPU_LIMIT:-1.0}"
+          memory: "${DB_MEMORY_LIMIT:-2048M}"
     networks:
       - branchnet
     logging:
       driver: "json-file"
-      options:
-        max-size: "50m"
-        max-file: "10"
 
   api:
     build:
       context: .
       dockerfile: Dockerfile
-    # In production we typically tag/pull images from a registry.
-    # Uncomment image line if you push and pull from GHCR/DockerHub in CI.
-    # image: ghcr.io/<org>/<repo>:${IMAGE_TAG:-latest}
+    # in prod you will normally pull an image instead:
+    # image: ghcr.io/<org>/<repo>:${IMAGE_TAG}
     env_file:
-      - .env.prod
+      - .env
     environment:
       FLASK_ENV: production
       LOG_LEVEL: INFO
-      PORT: ${PORT:-8000}
-      PYTHONUNBUFFERED: "1"
       DATABASE_URL: ${DATABASE_URL}
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
-    # don't mount source code in prod
-    ports:
-      - "${API_PUBLISH_PORT:-8000}:8000"
+    ports: []
     healthcheck:
-      # call local /health; adapt path if your ready endpoint differs
       test: ["CMD-SHELL", "wget -qO- --timeout=3 http://127.0.0.1:8000/health || exit 1"]
       interval: 20s
       timeout: 5s
-      retries: 5
+      retries: 6
     deploy:
       replicas: ${API_REPLICAS:-3}
       update_config:
@@ -89,23 +81,20 @@ services:
           cpus: "${API_CPU_LIMIT:-1.0}"
           memory: "${API_MEMORY_LIMIT:-1024M}"
         reservations:
-          cpus: "${API_CPU_RESERVE:-0.25}"
-          memory: "${API_MEMORY_RESERVE:-256M}"
+          cpus: "${API_CPU_RESERVE:-0.5}"
+          memory: "${API_MEMORY_RESERVE:-512M}"
     networks:
       - branchnet
     logging:
       driver: "json-file"
-      options:
-        max-size: "50m"
-        max-file: "5"
 
 volumes:
-  db_data:
-    name: loan_db_data
+  db_data_prod:
+    name: loan_db_data_prod
   db_backups:
-    name: loan_db_backups
 
 networks:
   branchnet:
     driver: bridge
+
 

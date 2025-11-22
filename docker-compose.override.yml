@@ -1,30 +1,8 @@
 version: "3.8"
-
 services:
   api:
-    environment:
-      FLASK_ENV: development
-      LOG_LEVEL: DEBUG
-      # Ensures local code changes reload instantly
-      RELOAD: "true"
-    volumes:
-      - ./:/app:rw
-    command: >
-      flask run --host=0.0.0.0 --port=8000
     ports:
-      - "8000:8000"
-    # For dev, use direct command instead of gunicorn for hot reload
-
-  db:
-    ports:
-      - "5432:5432"
-    # dev DB is fully exposed, unlike prod
-
-  nginx:
-    # In dev, we usually skip HTTPS enforcement
-    # but still allow access to proxy if needed
-    ports:
-      - "80:80"
-      - "443:443"
-    # No changes needed here beyond exposing ports for local testing
+      - "${API_PUBLISH_PORT:-8000}:8000"
+    env_file:
+      - .env     # point to your dev .env by default
 

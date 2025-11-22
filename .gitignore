@@ -1,6 +1,2 @@
 .env
-.env.prod
-.env.staging
-.env.dev
-
-
+.env.*
