@@ -15,3 +15,6 @@ grafana/.env
 ```
 grafana/.env.example
 prometheus/prometheus.example.yml
+venv/
+
+.venv/
