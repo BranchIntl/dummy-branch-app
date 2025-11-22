@@ -1,0 +1,6 @@
+# services:
+#   api:
+#     volumes:
+#       - ./api:/app
+#     environment:
+#       FLASK_DEBUG: 1
