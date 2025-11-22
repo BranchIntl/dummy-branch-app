@@ -13,11 +13,9 @@ permissions:
 
 env:
   DOCKERFILE_PATH: ./Dockerfile
-  # IMAGE_BASE uses lowercase owner to ensure valid docker/OCI references.
   IMAGE_BASE: ${{ toLower(github.repository_owner) }}/dummy-branch-app
 
 jobs:
-  # 1) Test job - run tests and stop on failure
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -45,7 +43,6 @@ jobs:
           else
             echo "No tests found / custom test command required"
 
-  # 2) Build job - build the Docker image (and run Trivy scan)
   build:
     name: Build image
     needs: test
@@ -54,7 +51,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up QEMU and Buildx
+      - name: Set up QEMU (for buildx)
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
@@ -63,7 +60,6 @@ jobs:
       - name: Prepare Docker tag (lowercase image & branch tag)
         id: prep
         run: |
-          # Lowercase branch name & replace / with - for docker tag safety
           BRANCH_TAG=$(echo "${{ github.ref_name }}" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
           IMAGE_FULL="${{ env.IMAGE_BASE }}:${{ github.sha }}"
           echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
@@ -87,10 +83,9 @@ jobs:
         with:
           image-ref: ${{ steps.prep.outputs.image }}
           format: 'table'
-          exit-code: '0'     # change to '1' to fail on vulnerabilities
+          exit-code: '0'
           severity: 'CRITICAL,HIGH'
 
-  # 4) Deploy to Development
   deploy-dev:
     name: Deploy to Development
     needs: build
@@ -103,23 +98,18 @@ jobs:
 
       - name: Create .env.dev file
         run: |
-          cat > .env.dev <<EOF
-FLASK_ENV=${{ secrets.FLASK_ENV }}
-DB_USER=${{ secrets.DB_USER }}
-DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-DB_NAME=${{ secrets.DB_NAME }}
-DB_PORT=${{ secrets.DB_PORT }}
-DATABASE_URL=${{ secrets.DATABASE_URL }}
-EOF
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.dev
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.dev
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.dev
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
 
       - name: Deploy to Development
         run: |
           echo "Deploying to Development environment..."
           # Add your deployment commands here
-          # Example: scp .env.dev user@dev-server:/path/to/app/
-          # Example: docker-compose --env-file .env.dev up -d
 
-  # 5) Deploy to Staging
   deploy-staging:
     name: Deploy to Staging
     needs: build
@@ -145,7 +135,7 @@ EOF
           echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
           echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
 
-      - name: Build and push to registry
+      - name: Build and push to registry (staging)
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -159,20 +149,17 @@ EOF
 
       - name: Create .env.staging file
         run: |
-          cat > .env.staging <<EOF
-FLASK_ENV=${{ secrets.FLASK_ENV }}
-DB_USER=${{ secrets.DB_USER }}
-DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-DB_NAME=${{ secrets.DB_NAME }}
-DB_PORT=${{ secrets.DB_PORT }}
-EOF
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.staging
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.staging
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
 
       - name: Deploy to Staging
         run: |
           echo "Deploying to Staging environment..."
-          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ env.IMAGE_BASE }}:staging && docker-compose up -d'
+          # Add your deployment commands here
 
-  # 6) Deploy to Production
   deploy-prod:
     name: Deploy to Production
     needs: build
@@ -198,7 +185,7 @@ EOF
           echo "image=${IMAGE_FULL}" >> $GITHUB_OUTPUT
           echo "tag=${BRANCH_TAG}" >> $GITHUB_OUTPUT
 
-      - name: Build and push to registry
+      - name: Build and push to registry (production)
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -213,16 +200,14 @@ EOF
 
       - name: Create .env.prod file
         run: |
-          cat > .env.prod <<EOF
-FLASK_ENV=${{ secrets.FLASK_ENV }}
-DB_USER=${{ secrets.DB_USER }}
-DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-DB_NAME=${{ secrets.DB_NAME }}
-DB_PORT=${{ secrets.DB_PORT }}
-EOF
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.prod
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.prod
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
 
       - name: Deploy to Production
         run: |
           echo "Deploying to Production environment..."
           echo "Image pushed: ghcr.io/${{ env.IMAGE_BASE }}:${{ github.sha }}"
-          # Example: ssh user@prod-server 'docker pull ghcr.io/${{ env.IMAGE_BASE }}:latest && docker-compose up -d'
+          # Add your deployment commands here
