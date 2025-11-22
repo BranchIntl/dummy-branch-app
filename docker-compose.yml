@@ -1,4 +1,5 @@
-# top of docker-compose.yml (no version needed for modern compose)
+# docker-compose.yml
+# modern compose (no version line necessary)
 x-environment: &default-environment
   FLASK_ENV: ${FLASK_ENV:-development}
   PORT: ${PORT:-8000}
@@ -14,8 +15,13 @@ services:
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
-      - db_data_${ENV:-dev}:/var/lib/postgresql/data   # << unique per env
-    # ...
+      - db_data_${ENV:-dev}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build: .
     env_file:
@@ -25,9 +31,37 @@ services:
       DATABASE_URL: "postgresql+psycopg2://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}"
     ports:
       - "8000:8000"
-    # ...
+    depends_on:
+      - db
+    # expose a network alias so prometheus/grafana can refer to it if you change names:
+    networks:
+      default:
+        aliases:
+          - api
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      # optional: auto-provision dashboards (see note below)
+      - ./monitoring:/var/lib/grafana/provisioning/dashboards:ro
+    depends_on:
+      - prometheus
+
 volumes:
   db_data_dev:
   db_data_staging:
   db_data_prod:
+  grafana-storage:
 

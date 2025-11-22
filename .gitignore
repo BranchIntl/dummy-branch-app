@@ -1,2 +1,17 @@
 .env
 .env.*
+# Prometheus and Grafana data
+prometheus/data/
+/var/lib/grafana/
+grafana/data/
+
+# Secrets
+.env
+.env.local
+grafana/.env
+```
+
+2. **Create template files for others:**
+```
+grafana/.env.example
+prometheus/prometheus.example.yml

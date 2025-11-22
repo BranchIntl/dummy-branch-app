@@ -2,9 +2,10 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "staging", "develop" ]
+    branches: [ "main", "staging", "develop", "feature/devops" ]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -15,15 +16,14 @@ env:
   DOCKERFILE_PATH: ./Dockerfile
 
 jobs:
-  # 1) Test job - run tests and stop on failure
   test:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Setup Python
         uses: actions/setup-python@v4
         with:
           python-version: "3.11"
@@ -34,7 +34,8 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
       - name: Run tests
-        id: tests
+        id: run_tests
+        shell: bash
         run: |
           if command -v pytest >/dev/null 2>&1; then
             pytest -q
@@ -44,171 +45,209 @@ jobs:
             echo "No tests found / custom test command required"
           fi
 
-  # 2) Build job - build the Docker image
   build:
-    name: Build image
+    name: Build → Scan → Push (only on push events)
     needs: test
     runs-on: ubuntu-latest
+
+    outputs:
+      image_base: ${{ steps.prep_image.outputs.image_base }}
+      branch_tag: ${{ steps.prep_image.outputs.branch_tag }}
+      image_full: ${{ steps.prep_image.outputs.image_full }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up QEMU and Buildx
+      - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker image (no push)
+      - name: Prepare lowercase image name (robust branch fallback)
+        id: prep_image
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_BASE="$OWNER/dummy-branch-app"
+          BRANCH_REF="${{ github.ref_name }}"
+          if [ -z "$BRANCH_REF" ]; then
+            BRANCH_REF="${{ github.head_ref }}"
+          fi
+          if [ -z "$BRANCH_REF" ]; then
+            BRANCH_REF="unknown-branch"
+          fi
+          BRANCH_TAG=$(echo "$BRANCH_REF" | sed 's/\//-/g' | tr '[:upper:]' '[:lower:]')
+          echo "image_base=$IMAGE_BASE" >> $GITHUB_OUTPUT
+          echo "branch_tag=$BRANCH_TAG" >> $GITHUB_OUTPUT
+          echo "image_full=$IMAGE_BASE:${{ github.sha }}" >> $GITHUB_OUTPUT
+
+      - name: Build Docker image (load into runner)
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ${{ env.DOCKERFILE_PATH }}
           push: false
+          load: true
           tags: |
-            ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-            ${{ github.repository_owner }}/dummy-branch-app:${{ github.ref_name }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ${{ steps.prep_image.outputs.image_full }}
+            ${{ steps.prep_image.outputs.image_base }}:${{ steps.prep_image.outputs.branch_tag }}
 
-  # 3) Security scan using Trivy
-  scan:
-    name: Security scan (Trivy)
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Install jq (for parsing trivy output)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
 
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+      - name: Install Trivy CLI
+        run: |
+          TRIVY_VERSION="0.65.0"
+          curl -sfL https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
+            | sudo tar -xz -C /usr/local/bin trivy
+
+      - name: Run Trivy scan (fail on CRITICAL)
+        id: trivy_scan
+        run: |
+          IMAGE="${{ steps.prep_image.outputs.image_full }}"
+          echo "Scanning image: $IMAGE"
+          trivy image --severity CRITICAL,HIGH --format json --output trivy-result.json "$IMAGE" || true
+          echo "Checking for CRITICAL vulnerabilities..."
+          if jq '.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")' trivy-result.json | grep -q .; then
+            echo "::error ::CRITICAL vulnerability found — failing the pipeline"
+            jq '.' trivy-result.json
+            exit 1
+          else
+            echo "No CRITICAL vulnerabilities found."
+            jq '.Results[]?.Vulnerabilities[]?' trivy-result.json || true
+          fi
+
+      - name: Login to GHCR (only on push events)
+        if: ${{ github.event_name == 'push' }}
+        uses: docker/login-action@v2
         with:
-          image-ref: ${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-          format: 'table'
-          exit-code: '1'
-          severity: 'CRITICAL'
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-  # 4) Deploy to Development
+      - name: Tag and push to GHCR (only on push)
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          LOCAL_IMAGE="${{ steps.prep_image.outputs.image_full }}"
+          GHCR_BASE="ghcr.io/${{ steps.prep_image.outputs.image_base }}"
+          GHCR_SHA="$GHCR_BASE:${{ github.sha }}"
+          GHCR_BRANCH="$GHCR_BASE:${{ steps.prep_image.outputs.branch_tag }}"
+
+          echo "Local image: $LOCAL_IMAGE"
+          echo "GHCR_SHA: $GHCR_SHA"
+          echo "GHCR_BRANCH: $GHCR_BRANCH"
+
+          docker tag "$LOCAL_IMAGE" "$GHCR_SHA"
+          docker tag "$LOCAL_IMAGE" "$GHCR_BRANCH"
+
+          docker push "$GHCR_SHA"
+          docker push "$GHCR_BRANCH"
+
   deploy-dev:
     name: Deploy to Development
-    needs: [build, scan]
+    needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/develop'
-    environment: development
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'develop') }}
+    environment: env.dev
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Create .env.dev file
-        run: |
-          cat > .env.dev << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          DATABASE_URL=${{ secrets.DATABASE_URL }}
-          EOF
+      - name: Login to GHCR
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Deploy to Development
+      - name: Pull image
         run: |
-          echo "Deploying to Development environment..."
-          # Add your deployment commands here
-          # Example: scp .env.dev user@dev-server:/path/to/app/
-          # Example: docker-compose --env-file .env.dev up -d
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
-  # 5) Deploy to Staging
+      - name: Create env file
+        run: |
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.dev
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.dev
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.dev
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
+
+      - name: Deploy
+        run: |
+          echo "Deploying to DEV..."
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
+          docker run --rm -d app:latest
+
   deploy-staging:
     name: Deploy to Staging
-    needs: [build, scan]
+    needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/staging'
-    environment: staging
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'staging') }}
+    environment: env.staging
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Login to GitHub Container Registry
+      - name: Login to GHCR
         uses: docker/login-action@v2
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push to registry
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ${{ env.DOCKERFILE_PATH }}
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Create .env.staging file
+      - name: Pull image
         run: |
-          cat > .env.staging << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          EOF
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
-      - name: Deploy to Staging
+      - name: Create env file
         run: |
-          echo "Deploying to Staging environment..."
-          # Add your deployment commands here
-          # Example: scp .env.staging user@staging-server:/path/to/app/
-          # Example: ssh user@staging-server 'docker pull ghcr.io/${{ github.repository_owner }}/dummy-branch-app:staging && docker-compose up -d'
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.staging
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.staging
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
 
-  # 6) Deploy to Production
+      - name: Deploy
+        run: |
+          echo "Deploying to STAGING..."
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
+          docker run --rm -d app:staging
+
   deploy-prod:
     name: Deploy to Production
-    needs: [build, scan]
+    needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    environment: production
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/devops')) || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
+    environment: env.prod
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Login to GitHub Container Registry
+      - name: Login to GHCR
         uses: docker/login-action@v2
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push to registry
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: ${{ env.DOCKERFILE_PATH }}
-          push: true
-          tags: |
-            ghcr.io/${{ env.IMAGE_REPO }}:${{ github.sha }}
-            ghcr.io/${{ env.IMAGE_REPO }}:latest
-            ghcr.io/${{ env.IMAGE_REPO }}:${{ github.ref_name }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Create .env.prod file
+      - name: Pull image
         run: |
-          cat > .env.prod << EOF
-          FLASK_ENV=${{ secrets.FLASK_ENV }}
-          DB_USER=${{ secrets.DB_USER }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          DB_NAME=${{ secrets.DB_NAME }}
-          DB_PORT=${{ secrets.DB_PORT }}
-          EOF
+          docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
-      - name: Deploy to Production
+      - name: Create env file
         run: |
-          echo "Deploying to Production environment..."
-          echo "Image pushed: ghcr.io/${{ env.IMAGE_REPO }}:${{ github.sha }}"
-          # Add your deployment commands here
-          # Example: scp .env.prod user@prod-server:/path/to/app/
-          # Example: ssh user@prod-server 'docker pull ghcr.io/${{ env.IMAGE_REPO }}:latest && docker-compose up -d'
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.prod
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.prod
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
+
+      - name: Deploy
+        run: |
+          echo "Deploying to PROD..."
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
+          docker run --rm -d app:prod
