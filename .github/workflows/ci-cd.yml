@@ -176,31 +176,40 @@ jobs:
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
           echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
 
+      - name: Stop previous container
+        run: |
+          docker stop app-dev || true
+          docker rm app-dev || true
+
       - name: Deploy
         run: |
           echo "Deploying to DEV..."
-          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:latest
-          docker run --rm -d app:latest
+          docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:dev
+          docker run -d --name app-dev -p 8000:8000 --env-file .env.dev app:dev
+
+      - name: Wait for container to start
+        run: sleep 5
 
       - name: Post-deploy health check (DEV)
         env:
           HEALTH_URL: ${{ secrets.DEV_HEALTH_URL }}
         run: |
           if [ -z "$HEALTH_URL" ]; then
-            echo "DEV_HEALTH_URL secret is not set. Failing to avoid silent success."
-            exit 1
+            echo "DEV_HEALTH_URL secret is not set. Using localhost health check."
+            HEALTH_URL="http://localhost:8000/health"
           fi
           echo "Checking health endpoint: $HEALTH_URL"
           for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
             echo "Attempt $i: HTTP $status"
-            if [ "$status" -eq 200 ]; then
+            if [ "$status" = "200" ]; then
               echo "Health check passed."
               exit 0
             fi
             sleep 5
           done
-          echo "Health check failed after retries. Failing job."
+          echo "Health check failed after retries."
+          docker logs app-dev
           exit 1
 
   deploy-staging:
@@ -231,35 +240,43 @@ jobs:
           echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.staging
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.staging
+
+      - name: Stop previous container
+        run: |
+          docker stop app-staging || true
+          docker rm app-staging || true
 
       - name: Deploy
         run: |
           echo "Deploying to STAGING..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
-          docker run --rm -d app:staging
+          docker run -d --name app-staging -p 8000:8000 --env-file .env.staging app:staging
 
+      - name: Wait for container to start
+        run: sleep 5
 
       - name: Post-deploy health check (STAGING)
         env:
           HEALTH_URL: ${{ secrets.STAGING_HEALTH_URL }}
         run: |
           if [ -z "$HEALTH_URL" ]; then
-            echo "STAGING_HEALTH_URL secret is not set. Failing to avoid silent success."
-            exit 1
+            echo "STAGING_HEALTH_URL secret is not set. Using localhost health check."
+            HEALTH_URL="http://localhost:8000/health"
           fi
           echo "Checking health endpoint: $HEALTH_URL"
           for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
             echo "Attempt $i: HTTP $status"
-            if [ "$status" -eq 200 ]; then
+            if [ "$status" = "200" ]; then
               echo "Health check passed."
               exit 0
             fi
             sleep 5
           done
-          echo "Health check failed after retries. Failing job."
+          echo "Health check failed after retries."
+          docker logs app-staging
           exit 1
-
 
   deploy-prod:
     name: Deploy to Production
@@ -289,31 +306,40 @@ jobs:
           echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.prod
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.prod
+
+      - name: Stop previous container
+        run: |
+          docker stop app-prod || true
+          docker rm app-prod || true
 
       - name: Deploy
         run: |
           echo "Deploying to PROD..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
-          docker run --rm -d app:prod
+          docker run -d --name app-prod -p 8000:8000 --env-file .env.prod app:prod
 
+      - name: Wait for container to start
+        run: sleep 5
 
       - name: Post-deploy health check (PROD)
         env:
           HEALTH_URL: ${{ secrets.PROD_HEALTH_URL }}
         run: |
           if [ -z "$HEALTH_URL" ]; then
-            echo "PROD_HEALTH_URL secret is not set. Failing to avoid silent success."
-            exit 1
+            echo "PROD_HEALTH_URL secret is not set. Using localhost health check."
+            HEALTH_URL="http://localhost:8000/health"
           fi
           echo "Checking health endpoint: $HEALTH_URL"
           for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL") || status=000
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
             echo "Attempt $i: HTTP $status"
-            if [ "$status" -eq 200 ]; then
+            if [ "$status" = "200" ]; then
               echo "Health check passed."
               exit 0
             fi
             sleep 5
           done
-          echo "Health check failed after retries. Failing job."
+          echo "Health check failed after retries."
+          docker logs app-prod
           exit 1
