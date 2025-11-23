@@ -317,7 +317,16 @@ jobs:
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
           echo "DB_HOST=db" >> .env.staging
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.staging
+          # Construct DATABASE_URL if not provided as secret
+          DB_USER="${{ secrets.DB_USER }}"
+          DB_PASSWORD="${{ secrets.DB_PASSWORD }}"
+          DB_NAME="${{ secrets.DB_NAME }}"
+          DB_PORT="${{ secrets.DB_PORT }}"
+          if [ -n "${{ secrets.DATABASE_URL }}" ]; then
+            echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.staging
+          else
+            echo "DATABASE_URL=postgresql://${DB_USER:-myuser}:${DB_PASSWORD:-mysecretpassword}@db:${DB_PORT:-5432}/${DB_NAME:-mydb}" >> .env.staging
+          fi
 
       - name: Stop previous container
         run: |
@@ -424,7 +433,16 @@ jobs:
           echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
           echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
           echo "DB_HOST=db" >> .env.prod
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.prod
+          # Construct DATABASE_URL if not provided as secret
+          DB_USER="${{ secrets.DB_USER }}"
+          DB_PASSWORD="${{ secrets.DB_PASSWORD }}"
+          DB_NAME="${{ secrets.DB_NAME }}"
+          DB_PORT="${{ secrets.DB_PORT }}"
+          if [ -n "${{ secrets.DATABASE_URL }}" ]; then
+            echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.prod
+          else
+            echo "DATABASE_URL=postgresql://${DB_USER:-myuser}:${DB_PASSWORD:-mysecretpassword}@db:${DB_PORT:-5432}/${DB_NAME:-mydb}" >> .env.prod
+          fi
 
       - name: Stop previous container
         run: |
