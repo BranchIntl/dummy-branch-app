@@ -27,20 +27,32 @@ jobs:
       - name: Load environment variables
         run: |
           ENVIRONMENT="${{ github.event.inputs.environment }}"
-          ENV_FILE=".env.${ENVIRONMENT}"
-          echo "Loading variables from $ENV_FILE"
-          if [ ! -f "$ENV_FILE" ]; then
-            echo "Error: Env file $ENV_FILE does not exist!"
-            exit 1
+
+          # If input is empty or invalid, fallback to 'development'
+          if [[ -z "$ENVIRONMENT" || ! "$ENVIRONMENT" =~ ^(development|staging|production)$ ]]; then
+            echo "Environment input is empty or invalid, defaulting to 'development'"
+            ENVIRONMENT="development"
+          else
+            echo "Using environment input: $ENVIRONMENT"
           fi
+
+          ENV_FILE=".env.${ENVIRONMENT}"
+
+          if [ ! -f "$ENV_FILE" ]; then
+            echo "Warning: Env file $ENV_FILE does not exist, falling back to .env.development"
+            ENV_FILE=".env.development"
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "Error: Default env file $ENV_FILE not found. Exiting."
+              exit 1
+            fi
+          fi
+
+          echo "Loading environment variables from $ENV_FILE..."
           set -o allexport
           source $ENV_FILE
           set +o allexport
-
-          # Print loaded env vars for debugging (optional, avoid secrets)
-          echo "DATABASE_URL=$DATABASE_URL"
-          echo "API_PORT=$API_PORT"
         shell: bash
+
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v2
