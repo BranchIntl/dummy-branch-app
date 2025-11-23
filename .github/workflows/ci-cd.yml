@@ -26,14 +26,18 @@ jobs:
 
       - name: Load environment variables
         run: |
-          # Load the appropriate env file
-          ENV_FILE=".env.${{ github.event.inputs.environment }}"
+          ENVIRONMENT="${{ github.event.inputs.environment }}"
+          ENV_FILE=".env.${ENVIRONMENT}"
           echo "Loading variables from $ENV_FILE"
+          if [ ! -f "$ENV_FILE" ]; then
+            echo "Error: Env file $ENV_FILE does not exist!"
+            exit 1
+          fi
           set -o allexport
           source $ENV_FILE
           set +o allexport
-          
-          # Print loaded env vars for debugging (optional)
+
+          # Print loaded env vars for debugging (optional, avoid secrets)
           echo "DATABASE_URL=$DATABASE_URL"
           echo "API_PORT=$API_PORT"
         shell: bash
@@ -54,13 +58,12 @@ jobs:
 
       - name: Build Docker image
         run: |
-          IMAGE_TAG=myapp:${{ github.sha }}
+          IMAGE_TAG=myregistry/myapp:${{ github.sha }}
           docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
-
 
       - name: Push Docker image to registry
         if: github.event.inputs.environment == 'production'
         run: |
           IMAGE_TAG=myregistry/myapp:latest
-          docker tag myapp:${{ github.sha }} $IMAGE_TAG
+          docker tag myregistry/myapp:${{ github.sha }} $IMAGE_TAG
           docker push $IMAGE_TAG
