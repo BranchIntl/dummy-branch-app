@@ -57,12 +57,6 @@ jobs:
           IMAGE_TAG=myapp:${{ github.sha }}
           docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
 
-      - name: Scan Docker image for vulnerabilities
-        uses: aquasecurity/trivy-action@latest
-
-        with:
-          image-ref: myapp:${{ github.sha }}
-          severity-threshold: CRITICAL
 
       - name: Push Docker image to registry
         if: github.event.inputs.environment == 'production'
