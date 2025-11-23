@@ -15,7 +15,6 @@ permissions:
 env:
   DOCKERFILE_PATH: ./Dockerfile
 
-
 jobs:
   test:
     name: Test
@@ -108,7 +107,7 @@ jobs:
       - name: Run Trivy scan (fail on CRITICAL)
         id: trivy_scan
         run: |
-          IMAGE="${{ steps.prep_image.outputs.image_full }}"
+          IMAGE="${{ steps.prep_image.outputs.image_full }} "
           echo "Scanning image: $IMAGE"
           trivy image --severity CRITICAL,HIGH --format json --output trivy-result.json "$IMAGE" || true
           echo "Checking for CRITICAL vulnerabilities..."
@@ -168,14 +167,47 @@ jobs:
         run: |
           docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
+      # -------------------------
+      # Start a temporary DB & network (so hostname "db" resolves)
+      # -------------------------
+      - name: Create Docker network for CI
+        run: |
+          docker network create ci_net || true
+
+      - name: Start Postgres DB container (for CI)
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
+          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+        run: |
+          docker rm -f db || true
+          docker run -d \
+            --name db \
+            --network ci_net \
+            -e POSTGRES_USER="${POSTGRES_USER}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
+            -e POSTGRES_DB="${POSTGRES_DB}" \
+            postgres:15-alpine
+          echo "Started db container."
+
+      - name: Wait for DB to accept connections
+        run: |
+          for i in $(seq 1 30); do
+            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            echo "Waiting for Postgres... ($i/30)"
+            sleep 2
+          done
+
       - name: Create env file
         run: |
-          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev
-          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.dev
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.dev
-          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.dev
-          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev || true
+          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.dev
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.dev
+          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.dev
+          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.dev
+          # point host to container name 'db' (will resolve because of --network ci_net)
+          echo "DB_HOST=db" >> .env.dev
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.dev
 
       - name: Stop previous container
         run: |
@@ -186,10 +218,21 @@ jobs:
         run: |
           echo "Deploying to DEV..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:dev
-          docker run -d --name app-dev -p 8000:8000 --env-file .env.dev app:dev
+          docker run -d --name app-dev --network ci_net -p 8000:8000 --env-file .env.dev app:dev
 
-      - name: Wait for container to start
+      - name: Short sleep to allow container startup
         run: sleep 5
+
+      - name: Debug: show containers, env and logs (helpful on failures)
+        run: |
+          docker ps -a
+          docker inspect --format '{{json .Config.Env}}' app-dev || true
+          echo "---- app-dev logs ----"
+          docker logs app-dev || true
+          echo "---- db logs ----"
+          docker logs db || true
+          echo "---- /etc/hosts inside app ----"
+          docker exec app-dev sh -c "getent hosts db || echo 'no db entry' || true"
 
       - name: Post-deploy health check (DEV)
         env:
@@ -199,18 +242,21 @@ jobs:
             echo "DEV_HEALTH_URL secret is not set. Using localhost health check."
             HEALTH_URL="http://localhost:8000/health"
           fi
+
           echo "Checking health endpoint: $HEALTH_URL"
-          for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
-            echo "Attempt $i: HTTP $status"
-            if [ "$status" = "200" ]; then
-              echo "Health check passed."
+          for i in $(seq 1 12); do
+            if curl -sf --max-time 5 "$HEALTH_URL" >/dev/null; then
+              echo "Health check passed on attempt $i."
               exit 0
             fi
+            echo "Attempt $i: HTTP not 200 yet."
             sleep 5
           done
-          echo "Health check failed after retries."
-          docker logs app-dev
+
+          echo "Health check failed after retries. Dumping container logs..."
+          docker ps -a
+          docker logs app-dev || true
+          docker logs db || true
           exit 1
 
   deploy-staging:
@@ -234,14 +280,42 @@ jobs:
         run: |
           docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
+      - name: Create Docker network for CI
+        run: |
+          docker network create ci_net || true
+
+      - name: Start Postgres DB container (for CI)
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
+          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+        run: |
+          docker rm -f db || true
+          docker run -d \
+            --name db \
+            --network ci_net \
+            -e POSTGRES_USER="${POSTGRES_USER}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
+            -e POSTGRES_DB="${POSTGRES_DB}" \
+            postgres:15-alpine
+
+      - name: Wait for DB to accept connections
+        run: |
+          for i in $(seq 1 30); do
+            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            echo "Waiting for Postgres... ($i/30)"
+            sleep 2
+          done
+
       - name: Create env file
         run: |
-          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging
-          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.staging
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.staging
-          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
-          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.staging
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging || true
+          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.staging
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.staging
+          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.staging
+          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.staging
+          echo "DB_HOST=db" >> .env.staging
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.staging
 
       - name: Stop previous container
         run: |
@@ -252,10 +326,17 @@ jobs:
         run: |
           echo "Deploying to STAGING..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:staging
-          docker run -d --name app-staging -p 8000:8000 --env-file .env.staging app:staging
+          docker run -d --name app-staging --network ci_net -p 8000:8000 --env-file .env.staging app:staging
 
-      - name: Wait for container to start
+      - name: Short sleep to allow container startup
         run: sleep 5
+
+      - name: Debug: show containers and logs
+        run: |
+          docker ps -a
+          docker logs app-staging || true
+          docker logs db || true
+          docker exec app-staging sh -c "getent hosts db || echo 'no db entry' || true"
 
       - name: Post-deploy health check (STAGING)
         env:
@@ -265,18 +346,21 @@ jobs:
             echo "STAGING_HEALTH_URL secret is not set. Using localhost health check."
             HEALTH_URL="http://localhost:8000/health"
           fi
+
           echo "Checking health endpoint: $HEALTH_URL"
-          for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
-            echo "Attempt $i: HTTP $status"
-            if [ "$status" = "200" ]; then
-              echo "Health check passed."
+          for i in $(seq 1 12); do
+            if curl -sf --max-time 5 "$HEALTH_URL" >/dev/null; then
+              echo "Health check passed on attempt $i."
               exit 0
             fi
+            echo "Attempt $i: HTTP not 200 yet."
             sleep 5
           done
-          echo "Health check failed after retries."
-          docker logs app-staging
+
+          echo "Health check failed after retries. Dumping container logs..."
+          docker ps -a
+          docker logs app-staging || true
+          docker logs db || true
           exit 1
 
   deploy-prod:
@@ -300,14 +384,42 @@ jobs:
         run: |
           docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
+      - name: Create Docker network for CI
+        run: |
+          docker network create ci_net || true
+
+      - name: Start Postgres DB container (for CI)
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
+          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+        run: |
+          docker rm -f db || true
+          docker run -d \
+            --name db \
+            --network ci_net \
+            -e POSTGRES_USER="${POSTGRES_USER}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
+            -e POSTGRES_DB="${POSTGRES_DB}" \
+            postgres:15-alpine
+
+      - name: Wait for DB to accept connections
+        run: |
+          for i in $(seq 1 30); do
+            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            echo "Waiting for Postgres... ($i/30)"
+            sleep 2
+          done
+
       - name: Create env file
         run: |
-          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod
-          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.prod
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.prod
-          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
-          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.prod
+          echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod || true
+          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.prod
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.prod
+          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.prod
+          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.prod
+          echo "DB_HOST=db" >> .env.prod
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.prod
 
       - name: Stop previous container
         run: |
@@ -318,10 +430,17 @@ jobs:
         run: |
           echo "Deploying to PROD..."
           docker tag ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }} app:prod
-          docker run -d --name app-prod -p 8000:8000 --env-file .env.prod app:prod
+          docker run -d --name app-prod --network ci_net -p 8000:8000 --env-file .env.prod app:prod
 
-      - name: Wait for container to start
+      - name: Short sleep to allow container startup
         run: sleep 5
+
+      - name: Debug: show containers and logs
+        run: |
+          docker ps -a
+          docker logs app-prod || true
+          docker logs db || true
+          docker exec app-prod sh -c "getent hosts db || echo 'no db entry' || true"
 
       - name: Post-deploy health check (PROD)
         env:
@@ -331,16 +450,19 @@ jobs:
             echo "PROD_HEALTH_URL secret is not set. Using localhost health check."
             HEALTH_URL="http://localhost:8000/health"
           fi
+
           echo "Checking health endpoint: $HEALTH_URL"
-          for i in 1 2 3 4 5 6; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" || echo "000")
-            echo "Attempt $i: HTTP $status"
-            if [ "$status" = "200" ]; then
-              echo "Health check passed."
+          for i in $(seq 1 12); do
+            if curl -sf --max-time 5 "$HEALTH_URL" >/dev/null; then
+              echo "Health check passed on attempt $i."
               exit 0
             fi
+            echo "Attempt $i: HTTP not 200 yet."
             sleep 5
           done
-          echo "Health check failed after retries."
-          docker logs app-prod
+
+          echo "Health check failed after retries. Dumping container logs..."
+          docker ps -a
+          docker logs app-prod || true
+          docker logs db || true
           exit 1
