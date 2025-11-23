@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "staging", "develop", "feature/devops" ]
+    branches: ["main", "staging", "develop", "feature/devops"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
@@ -101,13 +101,13 @@ jobs:
       - name: Install Trivy CLI
         run: |
           TRIVY_VERSION="0.65.0"
-          curl -sfL https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz \
+          curl -sfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
             | sudo tar -xz -C /usr/local/bin trivy
 
       - name: Run Trivy scan (fail on CRITICAL)
         id: trivy_scan
         run: |
-          IMAGE="${{ steps.prep_image.outputs.image_full }} "
+          IMAGE="${{ steps.prep_image.outputs.image_full }}"
           echo "Scanning image: $IMAGE"
           trivy image --severity CRITICAL,HIGH --format json --output trivy-result.json "$IMAGE" || true
           echo "Checking for CRITICAL vulnerabilities..."
@@ -167,33 +167,33 @@ jobs:
         run: |
           docker pull ghcr.io/${{ needs.build.outputs.image_base }}:${{ github.sha }}
 
-      # -------------------------
-      # Start a temporary DB & network (so hostname "db" resolves)
-      # -------------------------
       - name: Create Docker network for CI
         run: |
           docker network create ci_net || true
 
       - name: Start Postgres DB container (for CI)
         env:
-          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
-          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
-          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+          POSTGRES_USER: ${{ secrets.DB_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.DB_NAME }}
         run: |
           docker rm -f db || true
           docker run -d \
             --name db \
             --network ci_net \
-            -e POSTGRES_USER="${POSTGRES_USER}" \
-            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
-            -e POSTGRES_DB="${POSTGRES_DB}" \
+            -e POSTGRES_USER="${POSTGRES_USER:-myuser}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-mysecretpassword}" \
+            -e POSTGRES_DB="${POSTGRES_DB:-mydb}" \
             postgres:15-alpine
           echo "Started db container."
 
       - name: Wait for DB to accept connections
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER }}
         run: |
+          USER="${POSTGRES_USER:-myuser}"
           for i in $(seq 1 30); do
-            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            docker exec db pg_isready -U "$USER" && break
             echo "Waiting for Postgres... ($i/30)"
             sleep 2
           done
@@ -201,13 +201,12 @@ jobs:
       - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.dev || true
-          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.dev
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.dev
-          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.dev
-          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.dev
-          # point host to container name 'db' (will resolve because of --network ci_net)
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.dev
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.dev
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.dev
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.dev
           echo "DB_HOST=db" >> .env.dev
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.dev
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.dev
 
       - name: Stop previous container
         run: |
@@ -223,16 +222,16 @@ jobs:
       - name: Short sleep to allow container startup
         run: sleep 5
 
-      - name: Debug: show containers, env and logs (helpful on failures)
+      - name: Debug - show containers, env and logs
         run: |
           docker ps -a
-          docker inspect --format '{{json .Config.Env}}' app-dev || true
+          docker inspect --format='{{json .Config.Env}}' app-dev || true
           echo "---- app-dev logs ----"
           docker logs app-dev || true
           echo "---- db logs ----"
           docker logs db || true
           echo "---- /etc/hosts inside app ----"
-          docker exec app-dev sh -c "getent hosts db || echo 'no db entry' || true"
+          docker exec app-dev sh -c "getent hosts db || echo 'no db entry'" || true
 
       - name: Post-deploy health check (DEV)
         env:
@@ -286,23 +285,26 @@ jobs:
 
       - name: Start Postgres DB container (for CI)
         env:
-          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
-          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
-          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+          POSTGRES_USER: ${{ secrets.DB_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.DB_NAME }}
         run: |
           docker rm -f db || true
           docker run -d \
             --name db \
             --network ci_net \
-            -e POSTGRES_USER="${POSTGRES_USER}" \
-            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
-            -e POSTGRES_DB="${POSTGRES_DB}" \
+            -e POSTGRES_USER="${POSTGRES_USER:-myuser}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-mysecretpassword}" \
+            -e POSTGRES_DB="${POSTGRES_DB:-mydb}" \
             postgres:15-alpine
 
       - name: Wait for DB to accept connections
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER }}
         run: |
+          USER="${POSTGRES_USER:-myuser}"
           for i in $(seq 1 30); do
-            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            docker exec db pg_isready -U "$USER" && break
             echo "Waiting for Postgres... ($i/30)"
             sleep 2
           done
@@ -310,12 +312,12 @@ jobs:
       - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.staging || true
-          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.staging
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.staging
-          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.staging
-          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.staging
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.staging
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.staging
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.staging
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.staging
           echo "DB_HOST=db" >> .env.staging
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.staging
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.staging
 
       - name: Stop previous container
         run: |
@@ -331,12 +333,12 @@ jobs:
       - name: Short sleep to allow container startup
         run: sleep 5
 
-      - name: Debug: show containers and logs
+      - name: Debug - show containers and logs
         run: |
           docker ps -a
           docker logs app-staging || true
           docker logs db || true
-          docker exec app-staging sh -c "getent hosts db || echo 'no db entry' || true"
+          docker exec app-staging sh -c "getent hosts db || echo 'no db entry'" || true
 
       - name: Post-deploy health check (STAGING)
         env:
@@ -390,23 +392,26 @@ jobs:
 
       - name: Start Postgres DB container (for CI)
         env:
-          POSTGRES_USER: ${{ secrets.DB_USER || 'myuser' }}
-          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD || 'mysecretpassword' }}
-          POSTGRES_DB: ${{ secrets.DB_NAME || 'mydb' }}
+          POSTGRES_USER: ${{ secrets.DB_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: ${{ secrets.DB_NAME }}
         run: |
           docker rm -f db || true
           docker run -d \
             --name db \
             --network ci_net \
-            -e POSTGRES_USER="${POSTGRES_USER}" \
-            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
-            -e POSTGRES_DB="${POSTGRES_DB}" \
+            -e POSTGRES_USER="${POSTGRES_USER:-myuser}" \
+            -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-mysecretpassword}" \
+            -e POSTGRES_DB="${POSTGRES_DB:-mydb}" \
             postgres:15-alpine
 
       - name: Wait for DB to accept connections
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USER }}
         run: |
+          USER="${POSTGRES_USER:-myuser}"
           for i in $(seq 1 30); do
-            docker exec db pg_isready -U "${{ secrets.DB_USER || 'myuser' }}" && break
+            docker exec db pg_isready -U "$USER" && break
             echo "Waiting for Postgres... ($i/30)"
             sleep 2
           done
@@ -414,12 +419,12 @@ jobs:
       - name: Create env file
         run: |
           echo "FLASK_ENV=${{ secrets.FLASK_ENV }}" > .env.prod || true
-          echo "DB_USER=${{ secrets.DB_USER || 'myuser' }}" >> .env.prod
-          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD || 'mysecretpassword' }}" >> .env.prod
-          echo "DB_NAME=${{ secrets.DB_NAME || 'mydb' }}" >> .env.prod
-          echo "DB_PORT=${{ secrets.DB_PORT || '5432' }}" >> .env.prod
+          echo "DB_USER=${{ secrets.DB_USER }}" >> .env.prod
+          echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env.prod
+          echo "DB_NAME=${{ secrets.DB_NAME }}" >> .env.prod
+          echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env.prod
           echo "DB_HOST=db" >> .env.prod
-          echo "DATABASE_URL=${{ secrets.DATABASE_URL || '' }}" >> .env.prod
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> .env.prod
 
       - name: Stop previous container
         run: |
@@ -435,12 +440,12 @@ jobs:
       - name: Short sleep to allow container startup
         run: sleep 5
 
-      - name: Debug: show containers and logs
+      - name: Debug - show containers and logs
         run: |
           docker ps -a
           docker logs app-prod || true
           docker logs db || true
-          docker exec app-prod sh -c "getent hosts db || echo 'no db entry' || true"
+          docker exec app-prod sh -c "getent hosts db || echo 'no db entry'" || true
 
       - name: Post-deploy health check (PROD)
         env:
