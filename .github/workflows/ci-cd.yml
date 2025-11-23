@@ -58,7 +58,8 @@ jobs:
           docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
 
       - name: Scan Docker image for vulnerabilities
-        uses: aquasecurity/trivy-action@v1
+        uses: aquasecurity/trivy-action@v0.9.0
+
         with:
           image-ref: myapp:${{ github.sha }}
           severity-threshold: CRITICAL
