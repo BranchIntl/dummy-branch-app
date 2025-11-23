@@ -1,0 +1,3 @@
+*.key
+certs/
+nginx/certs/
