@@ -15,7 +15,7 @@ services:
         limits:
           memory: ${DB_MEMORY_LIMIT}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d microloans"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -30,14 +30,14 @@ services:
       PORT: ${API_PORT}
       PYTHONPATH: /app
     volumes:
-      - .:/app 
+      - .:/app
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "${API_PORT}:${API_PORT}"
     command: ${API_COMMAND}
-  
+
   nginx:
     image: nginx:latest
     ports:

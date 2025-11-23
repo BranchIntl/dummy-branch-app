@@ -1,78 +1,71 @@
-name: CI/CD Pipeline for Branch Loan API
+name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-env:
-  IMAGE_NAME: somiljain2104/branch-loan-api
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Select environment'
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+          - staging
+          - production
 
 jobs:
-  test:
+  ci-cd:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        ports:
-          - 5432:5432
-        env:
-          POSTGRES_USER: ${POSTGRES_USER}
-          POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-          POSTGRES_DB: ${POSTGRES_DB}
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v3
 
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.13'
-
-      - name: Install dependencies
+      - name: Load environment variables
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest requests psycopg2-binary
+          # Load the appropriate env file
+          ENV_FILE=".env.${{ github.event.inputs.environment }}"
+          echo "Loading variables from $ENV_FILE"
+          set -o allexport
+          source $ENV_FILE
+          set +o allexport
+          
+          # Print loaded env vars for debugging (optional)
+          echo "DATABASE_URL=$DATABASE_URL"
+          echo "API_PORT=$API_PORT"
+        shell: bash
 
-      - name: Run tests
-        env:
-          DATABASE_URL: postgresql://testuser:testpass@localhost:5432/testdb
-        run: |
-          pytest
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
 
       - name: Log in to Docker Hub
+        if: github.event.inputs.environment == 'production'
         uses: docker/login-action@v2
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Run tests
+        run: |
+          docker compose --env-file .env.${{ github.event.inputs.environment }} run --rm api pytest
 
       - name: Build Docker image
         run: |
-          docker build -t $IMAGE_NAME:${{ github.sha }} .
+          IMAGE_TAG=myapp:${{ github.sha }}
+          docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
 
       - name: Scan Docker image for vulnerabilities
-        uses: aquasecurity/trivy-action@v0.9.0
+        uses: aquasecurity/trivy-action@v1
         with:
-          image-ref: $IMAGE_NAME:${{ github.sha }}
-          vuln-type: 'os,library'
-          severity-threshold: 'CRITICAL'
-          ignore-unfixed: true
+          image-ref: myapp:${{ github.sha }}
+          severity-threshold: CRITICAL
 
-      - name: Push Docker image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Push Docker image to registry
+        if: github.event.inputs.environment == 'production'
         run: |
-          docker push $IMAGE_NAME:${{ github.sha }}
+          IMAGE_TAG=myregistry/myapp:latest
+          docker tag myapp:${{ github.sha }} $IMAGE_TAG
+          docker push $IMAGE_TAG
