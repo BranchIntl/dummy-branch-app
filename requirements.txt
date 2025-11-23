@@ -8,3 +8,5 @@ python-dotenv==1.0.1
 pytest
 requests
 psycopg2-binary
+prometheus-client
+python-json-logger

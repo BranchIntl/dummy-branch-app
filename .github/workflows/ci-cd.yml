@@ -1,81 +1,244 @@
+# name: CI/CD Pipeline
+
+# on:
+#   push:
+#     branches:
+#       - main
+#   workflow_dispatch:
+#     inputs:
+#       environment:
+#         description: 'Select environment'
+#         required: true
+#         default: development
+#         type: choice
+#         options:
+#           - development
+#           - staging
+#           - production
+
+# jobs:
+#   ci-cd:
+#     runs-on: ubuntu-latest
+
+#     steps:
+#       - name: Checkout code
+#         uses: actions/checkout@v3
+
+#       - name: Load environment variables
+#         run: |
+#           ENVIRONMENT="${{ github.event.inputs.environment }}"
+
+#           # If input is empty or invalid, fallback to 'development'
+#           if [[ -z "$ENVIRONMENT" || ! "$ENVIRONMENT" =~ ^(development|staging|production)$ ]]; then
+#             echo "Environment input is empty or invalid, defaulting to 'development'"
+#             ENVIRONMENT="development"
+#           else
+#             echo "Using environment input: $ENVIRONMENT"
+#           fi
+
+#           ENV_FILE=".env.${ENVIRONMENT}"
+
+#           if [ ! -f "$ENV_FILE" ]; then
+#             echo "Warning: Env file $ENV_FILE does not exist, falling back to .env.development"
+#             ENV_FILE=".env.development"
+#             if [ ! -f "$ENV_FILE" ]; then
+#               echo "Error: Default env file $ENV_FILE not found. Exiting."
+#               exit 1
+#             fi
+#           fi
+
+#           echo "Loading environment variables from $ENV_FILE..."
+#           set -o allexport
+#           source $ENV_FILE
+#           set +o allexport
+#         shell: bash
+
+
+#       - name: Set up Docker Buildx
+#         uses: docker/setup-buildx-action@v2
+
+#       - name: Log in to Docker Hub
+#         if: github.event.inputs.environment == 'production'
+#         uses: docker/login-action@v2
+#         with:
+#           username: ${{ secrets.DOCKER_USERNAME }}
+#           password: ${{ secrets.DOCKER_PASSWORD }}
+
+#       - name: Run tests
+#         run: |
+#           docker compose --env-file .env.${{ github.event.inputs.environment }} run --rm api pytest
+
+#       - name: Build Docker image
+#         run: |
+#           IMAGE_TAG=myregistry/myapp:${{ github.sha }}
+#           docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
+
+#       - name: Push Docker image to registry
+#         if: github.event.inputs.environment == 'production'
+#         run: |
+#           IMAGE_TAG=myregistry/myapp:latest
+#           docker tag myregistry/myapp:${{ github.sha }} $IMAGE_TAG
+#           docker push $IMAGE_TAG
+
+
+# name: CI/CD Pipeline
+
+# on:
+#   push:
+#     branches:
+#       - main
+#   workflow_dispatch:
+#     inputs:
+#       environment:
+#         description: 'Select environment'
+#         required: true
+#         default: development
+#         type: choice
+#         options:
+#           - development
+#           - staging
+#           - production
+
+# jobs:
+#   ci-cd:
+#     runs-on: ubuntu-latest
+
+#     steps:
+#       - name: Checkout code
+#         uses: actions/checkout@v3
+
+#       - name: Load environment variables
+#         run: |
+#           # Load the appropriate env file
+#           ENV_FILE=".env.${{ github.event.inputs.environment }}"
+#           echo "Loading variables from $ENV_FILE"
+#           set -o allexport
+#           source $ENV_FILE
+#           set +o allexport
+          
+#           # Print loaded env vars for debugging (optional)
+#           echo "DATABASE_URL=$DATABASE_URL"
+#           echo "API_PORT=$API_PORT"
+#         shell: bash
+
+#       - name: Set up Docker Buildx
+#         uses: docker/setup-buildx-action@v2
+
+#       - name: Log in to Docker Hub
+#         if: github.event.inputs.environment == 'production'
+#         uses: docker/login-action@v2
+#         with:
+#           username: ${{ secrets.DOCKER_USERNAME }}
+#           password: ${{ secrets.DOCKER_PASSWORD }}
+
+#       - name: Run tests
+#         run: |
+#           docker compose --env-file .env.${{ github.event.inputs.environment }} run --rm api pytest
+
+#       - name: Build Docker image
+#         run: |
+#           IMAGE_TAG=myapp:${{ github.sha }}
+#           docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
+
+#       - name: Scan Docker image for vulnerabilities
+#         uses: aquasecurity/trivy-action@latest
+
+#         with:
+#           image-ref: myapp:${{ github.sha }}
+#           severity-threshold: CRITICAL
+
+#       - name: Push Docker image to registry
+#         if: github.event.inputs.environment == 'production'
+#         run: |
+#           IMAGE_TAG=myregistry/myapp:latest
+#           docker tag myapp:${{ github.sha }} $IMAGE_TAG
+#           docker push $IMAGE_TAG
+
 name: CI/CD Pipeline
 
 on:
   push:
     branches:
       - main
-  workflow_dispatch:
-    inputs:
-      environment:
-        description: 'Select environment'
-        required: true
-        default: development
-        type: choice
-        options:
-          - development
-          - staging
-          - production
+      - staging
+      - dev
+  pull_request:
+    branches:
+      - main
+      - staging
+      - dev
 
 jobs:
-  ci-cd:
+  build-deploy:
     runs-on: ubuntu-latest
-
+    env:
+      IMAGE_NAME: myapp
     steps:
       - name: Checkout code
         uses: actions/checkout@v3
 
-      - name: Load environment variables
-        run: |
-          ENVIRONMENT="${{ github.event.inputs.environment }}"
-
-          # If input is empty or invalid, fallback to 'development'
-          if [[ -z "$ENVIRONMENT" || ! "$ENVIRONMENT" =~ ^(development|staging|production)$ ]]; then
-            echo "Environment input is empty or invalid, defaulting to 'development'"
-            ENVIRONMENT="development"
-          else
-            echo "Using environment input: $ENVIRONMENT"
-          fi
-
-          ENV_FILE=".env.${ENVIRONMENT}"
-
-          if [ ! -f "$ENV_FILE" ]; then
-            echo "Warning: Env file $ENV_FILE does not exist, falling back to .env.development"
-            ENV_FILE=".env.development"
-            if [ ! -f "$ENV_FILE" ]; then
-              echo "Error: Default env file $ENV_FILE not found. Exiting."
-              exit 1
-            fi
-          fi
-
-          echo "Loading environment variables from $ENV_FILE..."
-          set -o allexport
-          source $ENV_FILE
-          set +o allexport
-        shell: bash
-
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v2
 
+      # Choose env file based on branch
+      - name: Set env variables
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == "main" ]]; then
+            echo "POSTGRES_USER=${{ secrets.PROD_POSTGRES_USER }}" >> $GITHUB_ENV
+            echo "POSTGRES_PASSWORD=${{ secrets.PROD_POSTGRES_PASSWORD }}" >> $GITHUB_ENV
+            echo "POSTGRES_DB=${{ secrets.PROD_POSTGRES_DB }}" >> $GITHUB_ENV
+            echo "DATABASE_URL=${{ secrets.PROD_DATABASE_URL }}" >> $GITHUB_ENV
+            echo "API_COMMAND=${{ secrets.PROD_API_COMMAND }}" >> $GITHUB_ENV
+            echo "API_PORT=${{ secrets.PROD_API_PORT }}" >> $GITHUB_ENV
+            echo "LOG_LEVEL=${{ secrets.PROD_LOG_LEVEL }}" >> $GITHUB_ENV
+            echo "FLASK_ENV=production" >> $GITHUB_ENV
+          elif [[ "${GITHUB_REF_NAME}" == "staging" ]]; then
+            echo "POSTGRES_USER=${{ secrets.STG_POSTGRES_USER }}" >> $GITHUB_ENV
+            echo "POSTGRES_PASSWORD=${{ secrets.STG_POSTGRES_PASSWORD }}" >> $GITHUB_ENV
+            echo "POSTGRES_DB=${{ secrets.STG_POSTGRES_DB }}" >> $GITHUB_ENV
+            echo "DATABASE_URL=${{ secrets.STG_DATABASE_URL }}" >> $GITHUB_ENV
+            echo "API_COMMAND=${{ secrets.STG_API_COMMAND }}" >> $GITHUB_ENV
+            echo "API_PORT=${{ secrets.STG_API_PORT }}" >> $GITHUB_ENV
+            echo "LOG_LEVEL=${{ secrets.STG_LOG_LEVEL }}" >> $GITHUB_ENV
+            echo "FLASK_ENV=staging" >> $GITHUB_ENV
+          else
+            echo "POSTGRES_USER=${{ secrets.DEV_POSTGRES_USER }}" >> $GITHUB_ENV
+            echo "POSTGRES_PASSWORD=${{ secrets.DEV_POSTGRES_PASSWORD }}" >> $GITHUB_ENV
+            echo "POSTGRES_DB=${{ secrets.DEV_POSTGRES_DB }}" >> $GITHUB_ENV
+            echo "DATABASE_URL=${{ secrets.DEV_DATABASE_URL }}" >> $GITHUB_ENV
+            echo "API_COMMAND=${{ secrets.DEV_API_COMMAND }}" >> $GITHUB_ENV
+            echo "API_PORT=${{ secrets.DEV_API_PORT }}" >> $GITHUB_ENV
+            echo "LOG_LEVEL=${{ secrets.DEV_LOG_LEVEL }}" >> $GITHUB_ENV
+            echo "FLASK_ENV=development" >> $GITHUB_ENV
+          fi
+
+      - name: Display env file
+        run: cat $ENV_FILE
+
+      # Load environment for Docker Compose
+      - name: Run tests
+        run: docker compose --env-file $ENV_FILE run --rm api pytest
+
+      - name: Build Docker image
+        run: docker compose --env-file $ENV_FILE build
+
+      - name: Security Scan
+        uses: aquasec/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:latest
+          severity: CRITICAL
+
+      # Login to Docker Hub or GHCR
       - name: Log in to Docker Hub
-        if: github.event.inputs.environment == 'production'
         uses: docker/login-action@v2
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Run tests
+      - name: Tag and push Docker image
+        if: github.event_name != 'pull_request'
         run: |
-          docker compose --env-file .env.${{ github.event.inputs.environment }} run --rm api pytest
+          IMAGE_TAG=${{ env.IMAGE_NAME }}:${GITHUB_SHA}
+          docker tag ${{ env.IMAGE_NAME }}:latest ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${GITHUB_SHA}
+          docker push ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${GITHUB_SHA}
 
-      - name: Build Docker image
-        run: |
-          IMAGE_TAG=myregistry/myapp:${{ github.sha }}
-          docker build --build-arg ENV_FILE=.env.${{ github.event.inputs.environment }} -t $IMAGE_TAG .
-
-      - name: Push Docker image to registry
-        if: github.event.inputs.environment == 'production'
-        run: |
-          IMAGE_TAG=myregistry/myapp:latest
-          docker tag myregistry/myapp:${{ github.sha }} $IMAGE_TAG
-          docker push $IMAGE_TAG
