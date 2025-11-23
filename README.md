@@ -1,4 +1,5 @@
-# BranchLoans — Documentation
+# 🧩 DevOps Intern Take-Home Assignment 
+## BranchLoans — Documentation
 
 A complete guide for engineers to understand, run, test, and deploy this service.
 
@@ -217,10 +218,10 @@ Artifacts:
 - Alembic → structured DB migrations  
 - Prometheus + Grafana → strong monitoring
   
-### Why not hardcode DATABASE_URL?
+### 🤔 Why not hardcode DATABASE_URL?
 - Hardcoding makes secrets duplicate & error-prone.
 We prefer assembling connection strings from DB_* variables or having secrets injected by the orchestrator.
-### Why separate compose files for staging/prod?
+### 💡 Why separate compose files for staging/prod?
 - Keeps base config for local dev, while overlays allow you to change ports, volumes, certs, replica counts and resource constraints for staging/prod.
 
 
