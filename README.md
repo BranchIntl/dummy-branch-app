@@ -14,7 +14,7 @@ A production-ready REST API for microloans management, built with Flask, SQLAlch
 - [API Endpoints](#api-endpoints)
 - [Environment Variables](#environment-variables)
 - [Design Decisions](#design-decisions)
-
+- [Results](#results)
 
 ## Architecture
 
@@ -706,3 +706,17 @@ http_request_duration_seconds_bucket{endpoint="health",method="GET",le="0.005"} 
    - **Chosen**: Database connectivity check
    - **Trade-off**: Simplicity vs. comprehensive checks
    - **Future**: Add more checks (Redis, external APIs)
+
+
+## Results
+
+
+Tests failing:
+<img width="1358" height="444" alt="Image" src="https://github.com/user-attachments/assets/3d97c014-98ee-4bec-9f65-8d051e95daa7" />
+Tests Passing:
+<img width="1346" height="209" alt="Image" src="https://github.com/user-attachments/assets/194e55d3-3f67-4f6b-9473-32bf4b290ffc" />
+Prometheus and grafana implementations:
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/36240a8b-6d93-4e20-b3cb-9ba90e807237" />
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/fab3070c-a844-4f7c-8fb3-ca6eeb47927c" />
+Endpoint: 
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/cbe32d75-89cd-4cf5-a4d5-115f6bbd3dda" />
