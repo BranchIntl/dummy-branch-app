@@ -1,0 +1,29 @@
+version: '3.8'
+
+# Development environment overrides
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  db:
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: microloans
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  api:
+    environment:
+      FLASK_ENV: development
+      LOG_LEVEL: DEBUG
+      LOG_FORMAT: text
+    volumes:
+      - ./app:/app/app:rw  # Hot reload enabled
+    command: gunicorn -w 2 -b 0.0.0.0:8000 --reload wsgi:app
+

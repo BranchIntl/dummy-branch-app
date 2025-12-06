@@ -1,60 +1,728 @@
-# Flask Microloans API + Postgres (Docker)
+# Branch Loans API - Production-Ready Containerized Application
 
-Minimal REST API for microloans, built with Flask, SQLAlchemy, Alembic, and PostgreSQL (via Docker Compose).
+A production-ready REST API for microloans management, built with Flask, SQLAlchemy, PostgreSQL, and containerized with Docker. This application includes multi-environment support, CI/CD pipelines, HTTPS support, and comprehensive observability features.
 
-## Quick start
+## Table of Contents
 
-```bash
-# 1) Build and start services
-docker compose up -d --build
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [Environment Setup](#environment-setup)
+- [HTTPS Configuration](#https-configuration)
+- [Multi-Environment Configuration](#multi-environment-configuration)
+- [CI/CD Pipeline](#cicd-pipeline)
+- [Observability (Prometheus & Grafana)](#observability-prometheus--grafana)
+- [API Endpoints](#api-endpoints)
+- [Environment Variables](#environment-variables)
+- [Design Decisions](#design-decisions)
+- [Results](#results)
 
-# 2) Run DB migrations
-docker compose exec api alembic upgrade head
+## Architecture
 
-# 3) Seed dummy data (idempotent)
-docker compose exec api python scripts/seed.py
-
-# 4) Hit endpoints
-curl http://localhost:8000/health
-curl http://localhost:8000/api/loans
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        Internet                              │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+                       │ HTTPS (443)
+                       │
+            ┌──────────▼──────────┐
+            │   Nginx (Reverse    │
+            │   Proxy + SSL)      │
+            └──────────┬──────────┘
+                       │
+                       │ HTTP (8000)
+                       │
+            ┌──────────▼──────────┐
+            │   Flask API         │
+            │   (Gunicorn)        │
+            │   /metrics         │
+            └──────────┬──────────┘
+                       │
+        ┌──────────────┼──────────────┐
+        │              │              │
+        │ PostgreSQL   │ Prometheus   │ Grafana
+        │              │              │
+┌───────▼──────┐ ┌─────▼─────┐ ┌─────▼─────┐
+│ PostgreSQL DB│ │ Prometheus│ │  Grafana  │
+│ (Persistent) │ │ (Metrics) │ │(Dashboards)│
+└──────────────┘ └───────────┘ └───────────┘
 ```
 
-## Configuration
+### Component Overview
 
-See `.env.example` for env vars. By default:
-- `DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/microloans`
-- API listens on `localhost:8000`.
+- **Nginx**: Reverse proxy handling HTTPS termination, SSL certificates, and routing
+- **Flask API**: Python application serving REST endpoints with Gunicorn
+- **PostgreSQL**: Persistent database for loan data
+- **Prometheus**: Metrics collection and storage
+- **Grafana**: Metrics visualization and dashboards
+- **Docker Compose**: Orchestration for multi-container setup
 
-## API
+## Quick Start
 
-- GET `/health` → `{ "status": "ok" }`
-- GET `/api/loans` → list all loans
-- GET `/api/loans/:id` → get loan by id
-- POST `/api/loans` → create loan (status defaults to `pending`)
+### Prerequisites
 
-Example create:
+- Docker and Docker Compose installed
+- OpenSSL (for generating SSL certificates)
+- Git
+
+### Step 1: Clone the Repository
+
 ```bash
-curl -X POST http://localhost:8000/api/loans \
-  -H 'Content-Type: application/json' \
-  -d '{
+git clone <repository-url>
+cd dummy-branch-app
+```
+
+### Step 2: Generate SSL Certificates
+
+```bash
+cd nginx
+chmod +x generate-ssl.sh
+./generate-ssl.sh
+cd ..
+```
+
+This creates self-signed SSL certificates in `nginx/ssl/` directory.
+
+### Step 3: Configure Local Domain (macOS/Linux)
+
+Add the following line to `/etc/hosts`:
+
+```bash
+sudo sh -c 'echo "127.0.0.1 branchloans.com www.branchloans.com" >> /etc/hosts'
+```
+
+**Note**: On Windows, edit `C:\Windows\System32\drivers\etc\hosts` with administrator privileges.
+
+### Step 4: Start the Application
+
+**Development Environment:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+
+**Staging Environment:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+```
+
+**Production Environment:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+### Step 5: Run Database Migrations
+
+```bash
+docker compose exec api alembic upgrade head
+```
+
+### Step 6: Seed Dummy Data (Optional)
+
+```bash
+docker compose exec api python scripts/seed.py
+```
+
+### Step 7: Access the API
+
+Open your browser and navigate to:
+- **HTTPS**: https://branchloans.com/health
+- **HTTP** (redirects to HTTPS): http://branchloans.com/health
+
+**Note**: Your browser will show a security warning for the self-signed certificate. Click "Advanced" → "Proceed to branchloans.com" to continue.
+
+### Step 8: Test the API
+
+```bash
+# Health check
+curl -k https://branchloans.com/health
+
+# List all loans
+curl -k https://branchloans.com/api/loans
+
+# Get loan statistics
+curl -k https://branchloans.com/api/stats
+```
+
+## Environment Setup
+
+### Environment Files
+
+The application uses environment variables for configuration. Create a `.env` file in the root directory:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` with your specific values. See [Environment Variables](#environment-variables) for details.
+
+## HTTPS Configuration
+
+### SSL Certificate Generation
+
+The application uses self-signed certificates for local development. The `nginx/generate-ssl.sh` script creates:
+
+- `nginx/ssl/cert.pem`: SSL certificate
+- `nginx/ssl/key.pem`: Private key
+
+These certificates are valid for 365 days and include:
+- Common Name: `branchloans.com`
+- Subject Alternative Names: `branchloans.com`, `www.branchloans.com`, `localhost`, `127.0.0.1`
+
+### Production SSL Certificates
+
+For production, replace self-signed certificates with certificates from:
+- Let's Encrypt (free, automated)
+- Commercial CA (e.g., DigiCert, GlobalSign)
+
+Update `nginx/nginx.conf` to point to production certificates.
+
+## Multi-Environment Configuration
+
+The application supports three environments using Docker Compose override files:
+
+### Development Environment
+
+**Features:**
+- Hot reload enabled (code changes reflect immediately)
+- Debug logging
+- Smaller resource limits
+- Volume mounts for live code editing
+
+**Usage:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+```
+
+**Configuration:**
+- Database: 512MB memory, 0.5 CPU
+- API: 512MB memory, 1 CPU
+- Logging: DEBUG level, text format
+- Hot reload: Enabled
+
+### Staging Environment
+
+**Features:**
+- Mimics production closely
+- Standard logging
+- Medium resource limits
+- No hot reload
+
+**Usage:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+```
+
+**Configuration:**
+- Database: 1GB memory, 1 CPU
+- API: Standard memory, 4 workers
+- Logging: INFO level, JSON format
+- Hot reload: Disabled
+
+### Production Environment
+
+**Features:**
+- Optimized settings
+- Structured JSON logging
+- Larger resource limits
+- Health checks
+- Data persistence
+
+**Usage:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+**Configuration:**
+- Database: 2GB memory, 2 CPU
+- API: 1GB memory, 2 CPU, 4 workers
+- Logging: INFO level, JSON format
+- Health checks: Enhanced intervals
+- Data persistence: Named volumes
+
+### Switching Between Environments
+
+1. **Stop current environment:**
+   ```bash
+   docker compose down
+   ```
+
+2. **Start new environment:**
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.<env>.yml up -d
+   ```
+
+3. **View logs:**
+   ```bash
+   docker compose logs -f api
+   ```
+
+## CI/CD Pipeline
+
+The CI/CD pipeline is implemented using GitHub Actions and includes four stages:
+
+### Pipeline Stages
+
+1. **Test Stage**
+   - Runs Python tests (if available)
+   - Validates application initialization
+   - Fails pipeline on test failures
+
+2. **Build Stage**
+   - Builds Docker image using Buildx
+   - Tags image with branch name, commit SHA, and `latest` (for main branch)
+   - Uses build cache for faster builds
+   - Only pushes on `push` events (not PRs)
+
+3. **Security Scan Stage**
+   - Scans Docker image using Trivy
+   - Checks for CRITICAL and HIGH vulnerabilities
+   - Uploads results to GitHub Security tab
+   - Fails pipeline on critical vulnerabilities
+
+4. **Push Stage**
+   - Pushes image to GitHub Container Registry (ghcr.io)
+   - Only runs on pushes to `main` branch
+   - Tags with commit SHA and `latest`
+
+### Pipeline Triggers
+
+- **Push to main**: Runs all stages and pushes image
+- **Pull Requests**: Runs test and build stages (no push)
+
+### Secrets Management
+
+The pipeline uses GitHub's built-in secrets:
+
+- `GITHUB_TOKEN`: Automatically provided by GitHub Actions
+- No additional secrets required for public repositories
+
+**For private repositories or custom registries:**
+
+1. Go to Repository Settings → Secrets and variables → Actions
+2. Add secrets:
+   - `DOCKER_USERNAME`: Container registry username
+   - `DOCKER_PASSWORD`: Container registry password/token
+
+### Viewing Pipeline Results
+
+1. Go to the "Actions" tab in GitHub
+2. Click on a workflow run to see detailed logs
+3. Security scan results appear in the "Security" tab
+
+## Observability (Prometheus & Grafana)
+
+The application includes comprehensive observability with Prometheus for metrics collection and Grafana for visualization.
+
+### Prometheus Metrics
+
+The Flask API exposes metrics at the `/metrics` endpoint in Prometheus format. The following metrics are collected:
+
+- **`http_requests_total`**: Total number of HTTP requests (counter)
+  - Labels: `method`, `endpoint`, `status`
+- **`http_request_duration_seconds`**: HTTP request duration histogram
+  - Labels: `method`, `endpoint`
+  - Buckets: 0.005s to 10s
+- **`http_request_size_bytes`**: HTTP request size histogram
+  - Labels: `method`, `endpoint`
+- **`http_response_size_bytes`**: HTTP response size histogram
+  - Labels: `method`, `endpoint`
+
+### Accessing Prometheus
+
+**URL**: http://localhost:9090
+
+**Features:**
+- Query metrics using PromQL
+- View targets and their status
+- Explore metrics in the expression browser
+- Configure alerting rules (future enhancement)
+
+**Example Queries:**
+```promql
+# Request rate
+rate(http_requests_total[5m])
+
+# 95th percentile latency
+histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
+
+# Error rate (5xx)
+sum(rate(http_requests_total{status=~"5.."}[5m]))
+```
+
+### Accessing Grafana
+
+**URL**: http://localhost:3000
+
+**Default Credentials:**
+- Username: `admin`
+- Password: `admin` (change on first login)
+
+**Features:**
+- Pre-configured Prometheus data source
+- Pre-built "Branch Loans API Metrics" dashboard
+- Real-time metrics visualization
+- Customizable dashboards
+
+### Grafana Dashboard
+
+The dashboard includes:
+
+1. **HTTP Requests Rate**: Requests per second by method and endpoint
+2. **HTTP Request Duration**: p95 and p50 latency percentiles
+3. **HTTP Status Codes**: Request distribution by status code
+4. **Total HTTP Requests**: Total requests in the last hour
+5. **Error Rate**: 5xx error rate monitoring
+6. **Response Size**: Average response size over time
+7. **Request Size**: Average request size over time
+
+### Starting Prometheus & Grafana
+
+Prometheus and Grafana are automatically started with the main docker-compose setup:
+
+```bash
+# Start all services including Prometheus and Grafana
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+
+# Or for production
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+**Services:**
+- Prometheus: http://localhost:9090
+- Grafana: http://localhost:3000
+
+### Configuration
+
+**Prometheus Configuration**: `prometheus/prometheus.yml`
+- Scrape interval: 15s
+- Scrapes API metrics from `api:8000/metrics`
+- Data retention: 30 days
+
+**Grafana Configuration**: 
+- Data source: `grafana/provisioning/datasources/prometheus.yml`
+- Dashboards: `grafana/provisioning/dashboards/dashboard.yml`
+- Dashboard JSON: `grafana/dashboards/branch-loans-dashboard.json`
+
+### Data Persistence
+
+Both Prometheus and Grafana use Docker volumes for data persistence:
+- `prometheus_data`: Stores Prometheus time-series data
+- `grafana_data`: Stores Grafana dashboards, users, and settings
+
+Data persists across container restarts.
+
+### Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PROMETHEUS_PORT` | `9090` | Prometheus web UI port |
+| `GRAFANA_PORT` | `3000` | Grafana web UI port |
+| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username |
+| `GRAFANA_ADMIN_PASSWORD` | `admin` | Grafana admin password |
+
+**⚠️ Security Note**: Change Grafana admin credentials in production!
+
+## API Endpoints
+
+### Health Check
+
+```http
+GET /health
+```
+
+Returns API and database health status.
+
+**Response:**
+```json
+{
+  "status": "ok",
+  "checks": {
+    "api": "ok",
+    "database": "ok"
+  }
+}
+```
+
+**Status Codes:**
+- `200`: All checks passed
+- `503`: Database connection failed
+
+### List Loans
+
+```http
+GET /api/loans
+```
+
+Returns all loans, ordered by creation date (newest first).
+
+**Response:**
+```json
+[
+  {
+    "id": "uuid",
+    "borrower_id": "usr_india_001",
+    "amount": "12500.00",
+    "currency": "INR",
+    "status": "pending",
+    "term_months": 6,
+    "interest_rate_apr": "24.00",
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2024-01-01T00:00:00Z"
+  }
+]
+```
+
+### Get Loan by ID
+
+```http
+GET /api/loans/:id
+```
+
+Returns a specific loan by UUID.
+
+**Response:** Same as list loans (single object)
+
+**Status Codes:**
+- `200`: Loan found
+- `400`: Invalid UUID format
+- `404`: Loan not found
+
+### Create Loan
+
+```http
+POST /api/loans
+Content-Type: application/json
+```
+
+Creates a new loan application.
+
+**Request Body:**
+```json
+{
     "borrower_id": "usr_india_999",
     "amount": 12000.50,
     "currency": "INR",
     "term_months": 6,
     "interest_rate_apr": 24.0
-  }'
+}
 ```
 
-- GET `/api/stats` → aggregate stats: totals, avg, grouped by status/currency.
+**Response:** `201 Created` with loan object
 
-## Development
+**Validation:**
+- `amount`: 0 < amount ≤ 50000
+- `currency`: 3 characters
+- `term_months`: Optional, must be ≥ 1
+- `interest_rate_apr`: Optional, 0 ≤ rate ≤ 100
 
-- App entrypoint: `wsgi.py` (`wsgi:app`)
-- Flask app factory: `app/__init__.py`
-- Models: `app/models.py`
-- Migrations: `alembic/`
+### Get Statistics
 
-## Notes
+```http
+GET /api/stats
+```
 
-- Amounts are validated server-side (0 < amount ≤ 50000).
-- No authentication for this prototype.
+Returns aggregate loan statistics.
+
+**Response:**
+```json
+{
+  "total_loans": 5,
+  "total_amount": 123900.00,
+  "avg_amount": 24780.00,
+  "by_status": {
+    "pending": 1,
+    "approved": 1,
+    "rejected": 1,
+    "disbursed": 1,
+    "repaid": 1
+  },
+  "by_currency": {
+    "INR": 2,
+    "KES": 1,
+    "NGN": 1,
+    "VND": 1
+  }
+}
+```
+
+### Metrics Endpoint
+
+```http
+GET /metrics
+```
+
+Returns Prometheus-formatted metrics.
+
+**Response:** Prometheus metrics in text format
+
+**Content-Type:** `text/plain; version=0.0.4; charset=utf-8`
+
+**Example:**
+```
+# HELP http_requests_total Total number of HTTP requests
+# TYPE http_requests_total counter
+http_requests_total{endpoint="health",method="GET",status="200"} 42.0
+# HELP http_request_duration_seconds HTTP request duration in seconds
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{endpoint="health",method="GET",le="0.005"} 10.0
+...
+```
+
+## Environment Variables
+
+### Application Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FLASK_ENV` | `development` | Flask environment (development, staging, production) |
+| `PORT` | `8000` | API port (internal) |
+| `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARNING, ERROR) |
+| `LOG_FORMAT` | `json` | Log format (json, text) |
+
+### Database Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `POSTGRES_USER` | `postgres` | PostgreSQL username |
+| `POSTGRES_PASSWORD` | `postgres` | PostgreSQL password |
+| `POSTGRES_DB` | `microloans` | Database name |
+| `DATABASE_URL` | Auto-generated | Full database connection string |
+| `DB_PORT` | `5432` | PostgreSQL port (host mapping) |
+
+### Nginx Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `NGINX_HTTP_PORT` | `80` | HTTP port (redirects to HTTPS) |
+| `NGINX_HTTPS_PORT` | `443` | HTTPS port |
+
+### Observability Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PROMETHEUS_PORT` | `9090` | Prometheus web UI port |
+| `GRAFANA_PORT` | `3000` | Grafana web UI port |
+| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username |
+| `GRAFANA_ADMIN_PASSWORD` | `admin` | Grafana admin password |
+
+### Resource Limits
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DB_CPU_LIMIT` | `0.5` | Database CPU limit |
+| `DB_MEMORY_LIMIT` | `512M` | Database memory limit |
+| `API_CPU_LIMIT` | `1` | API CPU limit |
+| `API_MEMORY_LIMIT` | `512M` | API memory limit |
+
+### Health Check Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DB_HEALTHCHECK_INTERVAL` | `5s` | Database health check interval |
+| `API_HEALTHCHECK_INTERVAL` | `30s` | API health check interval |
+| `API_HEALTHCHECK_START_PERIOD` | `40s` | Grace period before health checks start |
+
+## Design Decisions
+
+### Containerization Strategy
+
+**Why Docker Compose?**
+- Simplifies multi-container orchestration
+- Consistent environment across dev/staging/prod
+- Easy dependency management (database, API, nginx)
+- Volume management for data persistence
+
+**Why Nginx as Reverse Proxy?**
+- SSL/TLS termination at the edge
+- Better performance and security
+- Easy to add rate limiting, caching, etc.
+- Industry standard for production deployments
+
+### Multi-Environment Approach
+
+**Why Override Files?**
+- Single base configuration reduces duplication
+- Environment-specific overrides are explicit
+- Easy to add new environments
+- Clear separation of concerns
+
+**Why Resource Limits?**
+- Prevents resource exhaustion
+- Ensures predictable performance
+- Production-ready best practice
+- Allows resource planning
+
+### Logging Strategy
+
+**Why Structured JSON Logging?**
+- Easy to parse and search (ELK, Splunk, etc.)
+- Machine-readable format
+- Includes request context (request ID, method, path)
+- Standard in production environments
+
+**Why Request IDs?**
+- Enables request tracing across services
+- Essential for debugging distributed systems
+- Included in all log entries
+
+### CI/CD Pipeline Design
+
+**Why GitHub Actions?**
+- Native GitHub integration
+- Free for public repositories
+- Easy secret management
+- Large ecosystem of actions
+
+**Why Trivy for Security Scanning?**
+- Open-source and free
+- Comprehensive vulnerability database
+- Fast scanning
+- Integrates with GitHub Security
+
+**Why Multi-Stage Pipeline?**
+- Early failure detection (tests before build)
+- Security scanning before deployment
+- Clear separation of concerns
+- Easy to add new stages
+
+### Trade-offs Considered
+
+1. **Self-Signed Certificates vs. Let's Encrypt**
+   - **Chosen**: Self-signed for local dev
+   - **Trade-off**: Browser warnings vs. simplicity
+   - **Production**: Use Let's Encrypt or commercial CA
+
+2. **Docker Compose vs. Kubernetes**
+   - **Chosen**: Docker Compose
+   - **Trade-off**: Simpler setup vs. scalability
+   - **Future**: Migrate to Kubernetes for scale
+
+3. **JSON Logging vs. Text Logging**
+   - **Chosen**: Configurable (JSON for prod, text for dev)
+   - **Trade-off**: Readability vs. machine parsing
+   - **Solution**: Environment-based configuration
+
+4. **Health Check Endpoint**
+   - **Chosen**: Database connectivity check
+   - **Trade-off**: Simplicity vs. comprehensive checks
+   - **Future**: Add more checks (Redis, external APIs)
+
+
+## Results
+
+
+Tests failing:
+<img width="1358" height="444" alt="Image" src="https://github.com/user-attachments/assets/3d97c014-98ee-4bec-9f65-8d051e95daa7" />
+
+
+Tests Passing:
+<img width="1346" height="209" alt="Image" src="https://github.com/user-attachments/assets/194e55d3-3f67-4f6b-9473-32bf4b290ffc" />
+
+
+Prometheus and grafana implementations:
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/36240a8b-6d93-4e20-b3cb-9ba90e807237" />
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/fab3070c-a844-4f7c-8fb3-ca6eeb47927c" />
+
+
+Working Endpoint: 
+<img width="1800" height="1169" alt="Image" src="https://github.com/user-attachments/assets/cbe32d75-89cd-4cf5-a4d5-115f6bbd3dda" />
