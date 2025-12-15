@@ -47,6 +47,14 @@ Add `127.0.0.1 branchloans.com` to your hosts file.
 - Windows: `C:\Windows\System32\drivers\etc\hosts`
 - macOS/Linux: `/etc/hosts`
 
+Verify the machine you will run `curl` from resolves it locally:
+
+```bash
+getent hosts branchloans.com || true
+```
+
+If you are running containers on a remote VM and testing from your laptop, add the hosts entry on your laptop pointing to the VM IP (not `127.0.0.1`).
+
 ### 2) Generate a self-signed cert
 
 This writes:
@@ -65,6 +73,14 @@ Bash:
 ```bash
 chmod +x scripts/generate-dev-cert.sh
 ./scripts/generate-dev-cert.sh
+```
+
+Important: the Nginx image runs as a non-root user. Make the cert and key readable by the container:
+
+```bash
+chmod 755 certs
+chmod 644 certs/branchloans.com.crt
+chmod 644 certs/branchloans.com.key
 ```
 
 ### 3) Run (dev)
@@ -162,6 +178,7 @@ curl -k https://branchloans.com/health
 
 Common issues:
 - HTTPS doesn’t resolve: hosts entry missing or wrong.
+- You get HTML that redirects to `/lander`: you are not hitting your local Nginx; re-check your hosts/DNS resolution with `getent hosts branchloans.com`.
 - TLS errors: cert files missing in `certs/` or not readable by Nginx.
 - Port conflicts: change `HTTPS_PORT` or `DB_PORT_DEV` in the chosen `.env.<env>`.
 - Startup issues: inspect logs:
@@ -171,3 +188,10 @@ docker compose logs -f nginx-dev
 docker compose logs -f api-dev
 docker compose logs -f db-dev
 ```
+
+### Podman / SELinux notes (Linux)
+
+If you are using Podman (or an external compose provider) and see mount permission errors, SELinux labeling may block bind-mounts.
+
+- Quick signal in logs: `permission denied` while reading `/etc/nginx/certs/...`.
+- Fix: add `:Z` to the bind mounts for `./certs` and `./nginx/default.conf.template` in `docker-compose.yml` (SELinux systems only).

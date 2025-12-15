@@ -53,3 +53,10 @@ Write-Host "Generated:"
 Write-Host "  $keyPath"
 Write-Host "  $crtPath"
 Write-Host "Note: This is a self-signed cert; browsers will warn you." 
+
+if ($IsWindows) {
+  # nginxinc/nginx-unprivileged runs as a non-root user; ensure bind-mounted files are readable.
+  & icacls "$certDir" /grant "Users:(OI)(CI)(RX)" | Out-Null
+  & icacls "$keyPath" /grant "Users:(R)" | Out-Null
+  & icacls "$crtPath" /grant "Users:(R)" | Out-Null
+}

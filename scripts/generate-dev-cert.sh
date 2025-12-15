@@ -36,5 +36,9 @@ openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
   -out "$CRT_FILE" \
   -config "$TMP_CONF"
 
+# nginxinc/nginx-unprivileged runs as a non-root user; ensure the mounted files are readable.
+chmod 755 "$CERT_DIR"
+chmod 644 "$CRT_FILE" "$KEY_FILE"
+
 echo "Wrote: $KEY_FILE"
 echo "Wrote: $CRT_FILE"
