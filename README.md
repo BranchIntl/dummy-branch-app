@@ -6,13 +6,58 @@ Minimal REST API for microloans, built with Flask, SQLAlchemy, Alembic, and Post
 
 ### HTTPS local domain (`https://branchloans.com`)
 
-1) Map the domain to localhost (macOS):
+#### 1) Map the domain to localhost
+
+**Windows:**
+
+Edit this file as Administrator:
+
+`C:\Windows\System32\drivers\etc\hosts`
+
+Add this line:
+
+```
+127.0.0.1 branchloans.com
+```
+
+**macOS:**
 
 ```bash
 sudo sh -c 'echo "127.0.0.1 branchloans.com" >> /etc/hosts'
 ```
 
-2) Generate a self-signed TLS cert (stored in `certs/`):
+**Linux:**
+
+```bash
+sudo sh -c 'echo "127.0.0.1 branchloans.com" >> /etc/hosts'
+```
+
+#### 2) Generate a self-signed TLS cert (stored in `certs/`)
+
+**Windows (PowerShell):**
+
+You need `openssl` available in your `PATH`.
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+./scripts/generate-dev-cert.ps1
+```
+
+If you don’t have OpenSSL available in PowerShell, you can run the bash script from WSL:
+
+```bash
+chmod +x scripts/generate-dev-cert.sh
+./scripts/generate-dev-cert.sh
+```
+
+**macOS (bash):**
+
+```bash
+chmod +x scripts/generate-dev-cert.sh
+./scripts/generate-dev-cert.sh
+```
+
+**Linux (bash):**
 
 ```bash
 chmod +x scripts/generate-dev-cert.sh
@@ -36,6 +81,8 @@ docker compose exec api-dev python scripts/seed.py
 curl -k https://branchloans.com/health
 curl -k https://branchloans.com/api/loans
 ```
+
+Note: In Windows PowerShell, `curl` may be an alias for `Invoke-WebRequest`. Use `curl.exe -k https://branchloans.com/health`.
 
 ## Configuration
 
