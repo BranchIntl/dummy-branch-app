@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+
+# Local TLS certs (generated)
+certs/*.key
+certs/*.crt
+instructions.txt

@@ -1,33 +1,219 @@
 services:
-  db:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: microloans
+  # -----------------
+  # Development
+  # -----------------
+  nginx-dev:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    profiles: ["dev"]
+    depends_on:
+      api-dev:
+        condition: service_healthy
     ports:
-      - "5432:5432"
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      UPSTREAM_HOST: api-dev
+      UPSTREAM_PORT: 8000
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
     volumes:
-      - db_data:/var/lib/postgresql/data
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./certs:/etc/nginx/certs:ro
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=755
+      - /var/cache/nginx:uid=101,gid=101,mode=755
+      - /var/run:uid=101,gid=101,mode=755
+      - /tmp:uid=101,gid=101,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  db-dev:
+    image: postgres:16
+    profiles: ["dev"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-microloans}
+    ports:
+      - "${DB_PORT_DEV:-5433}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d microloans"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-microloans}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    mem_limit: 256m
+    cpus: 0.50
 
-  api:
+  api-dev:
     build: .
+    profiles: ["dev"]
     environment:
       FLASK_ENV: development
-      DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/microloans
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db-dev:5432/${POSTGRES_DB:-microloans}
       PORT: 8000
       PYTHONPATH: /app
     depends_on:
-      db:
+      db-dev:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - ./:/app
+    command: flask --app wsgi:app --debug run --host=0.0.0.0 --port=8000
+
+  # -----------------
+  # Staging
+  # -----------------
+  nginx-staging:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    profiles: ["staging"]
+    depends_on:
+      api-staging:
         condition: service_healthy
     ports:
-      - "8000:8000"
-    command: gunicorn -w 2 -b 0.0.0.0:8000 wsgi:app
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      UPSTREAM_HOST: api-staging
+      UPSTREAM_PORT: 8000
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./certs:/etc/nginx/certs:ro
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=755
+      - /var/cache/nginx:uid=101,gid=101,mode=755
+      - /var/run:uid=101,gid=101,mode=755
+      - /tmp:uid=101,gid=101,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  db-staging:
+    image: postgres:16
+    profiles: ["staging"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-microloans}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-microloans}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    cpus: 1.00
+
+  api-staging:
+    build: .
+    profiles: ["staging"]
+    environment:
+      FLASK_ENV: staging
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db-staging:5432/${POSTGRES_DB:-microloans}
+      PORT: 8000
+      PYTHONPATH: /app
+      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      db-staging:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    command: gunicorn -w ${GUNICORN_WORKERS_STAGING:-2} -b 0.0.0.0:8000 wsgi:app
+    mem_limit: 512m
+    cpus: 1.00
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # -----------------
+  # Production (local simulation)
+  # -----------------
+  nginx-prod:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    profiles: ["prod"]
+    depends_on:
+      api-prod:
+        condition: service_healthy
+    ports:
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      UPSTREAM_HOST: api-prod
+      UPSTREAM_PORT: 8000
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+    volumes:
+      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./certs:/etc/nginx/certs:ro
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=755
+      - /var/cache/nginx:uid=101,gid=101,mode=755
+      - /var/run:uid=101,gid=101,mode=755
+      - /tmp:uid=101,gid=101,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  db-prod:
+    image: postgres:16
+    profiles: ["prod"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-microloans}
+    volumes:
+      - db_data_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-microloans}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1024m
+    cpus: 2.00
+
+  api-prod:
+    build: .
+    profiles: ["prod"]
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db-prod:5432/${POSTGRES_DB:-microloans}
+      PORT: 8000
+      PYTHONPATH: /app
+      PYTHONDONTWRITEBYTECODE: "1"
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS_PROD:-2}
+      GUNICORN_THREADS: ${GUNICORN_THREADS_PROD:-2}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT_PROD:-30}
+      GUNICORN_LOG_LEVEL: ${GUNICORN_LOG_LEVEL_PROD:-info}
+    depends_on:
+      db-prod:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    command: gunicorn -c gunicorn.conf.py -b 0.0.0.0:8000 wsgi:app
+    mem_limit: 1024m
+    cpus: 2.00
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
 volumes:
-  db_data:
+  db_data_prod:

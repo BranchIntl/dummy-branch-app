@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.venv/
+.git/
+.github/
+
+# Local TLS material must never go into the build context
+certs/
+
+# Docs and local notes
+*.md
+instructions.txt
+
+# Tests are run in CI, not baked into runtime image
+tests/
+
+# Local-only
+infra/
