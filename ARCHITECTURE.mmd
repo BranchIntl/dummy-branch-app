@@ -1,0 +1,17 @@
+%% Mermaid architecture diagram for local docker-compose profiles
+flowchart LR
+  B[Browser] -->|HTTPS :443| N[Nginx
+nginx-<env>]
+  N -->|HTTP :8000| A[Loan API
+api-<env>]
+  A -->|Postgres :5432| D[(PostgreSQL
+db-<env>)]
+
+  subgraph Docker_Compose[docker compose]
+    N
+    A
+    D
+  end
+
+  HC1[[Healthcheck: GET /health]] -.-> A
+  HC2[[Healthcheck: pg_isready]] -.-> D

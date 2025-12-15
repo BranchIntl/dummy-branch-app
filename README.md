@@ -1,186 +1,173 @@
 # Flask Microloans API + Postgres (Docker)
 
-Minimal REST API for microloans, built with Flask, SQLAlchemy, Alembic, and PostgreSQL (via Docker Compose).
+Containerized Flask API backed by PostgreSQL, fronted by Nginx for local HTTPS at `https://branchloans.com`.
 
-## Quick start
-
-### HTTPS local domain (`https://branchloans.com`)
-
-#### 1) Map the domain to localhost
-
-**Windows:**
-
-Edit this file as Administrator:
-
-`C:\Windows\System32\drivers\etc\hosts`
-
-Add this line:
+## Architecture
 
 ```
-127.0.0.1 branchloans.com
+Browser
+	|
+	| HTTPS :443 (self-signed)
+	v
+Nginx (nginx-<env>)
+	|
+	| HTTP :8000 (Docker network)
+	v
+Loan API (api-<env>)  --->  Postgres (db-<env>)
+
+Health checks:
+- api-<env>: GET http://127.0.0.1:8000/health
+- db-<env>:  pg_isready
 ```
 
-**macOS:**
+Mermaid diagram (source: `ARCHITECTURE.mmd`):
 
-```bash
-sudo sh -c 'echo "127.0.0.1 branchloans.com" >> /etc/hosts'
+```mermaid
+flowchart LR
+	B[Browser] -->|HTTPS :443| N[Nginx\nnginx-<env>]
+	N -->|HTTP :8000| A[Loan API\napi-<env>]
+	A -->|Postgres :5432| D[(PostgreSQL\ndb-<env>)]
+
+	subgraph Docker_Compose[docker compose]
+		N
+		A
+		D
+	end
+
+	HC1[[Healthcheck: GET /health]] -.-> A
+	HC2[[Healthcheck: pg_isready]] -.-> D
 ```
 
-**Linux:**
+## Quick start (local HTTPS)
 
-```bash
-sudo sh -c 'echo "127.0.0.1 branchloans.com" >> /etc/hosts'
-```
+### 1) Map the local domain
 
-#### 2) Generate a self-signed TLS cert (stored in `certs/`)
+Add `127.0.0.1 branchloans.com` to your hosts file.
 
-**Windows (PowerShell):**
+- Windows: `C:\Windows\System32\drivers\etc\hosts`
+- macOS/Linux: `/etc/hosts`
 
-You need `openssl` available in your `PATH`.
+### 2) Generate a self-signed cert
+
+This writes:
+- `certs/branchloans.com.crt`
+- `certs/branchloans.com.key`
+
+PowerShell:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 ./scripts/generate-dev-cert.ps1
 ```
 
-If you don’t have OpenSSL available in PowerShell, you can run the bash script from WSL:
+Bash:
 
 ```bash
 chmod +x scripts/generate-dev-cert.sh
 ./scripts/generate-dev-cert.sh
 ```
 
-**macOS (bash):**
+### 3) Run (dev)
 
 ```bash
-chmod +x scripts/generate-dev-cert.sh
-./scripts/generate-dev-cert.sh
-```
-
-**Linux (bash):**
-
-```bash
-chmod +x scripts/generate-dev-cert.sh
-./scripts/generate-dev-cert.sh
-```
-
-Note: This is a self-signed certificate; your browser will warn you.
-
-```bash
-# 1) Start an environment (pick one): dev | staging | prod
-#    (dev has hot reload + debug; staging mimics prod; prod uses JSON access logs + persistent DB volume)
 docker compose --env-file .env.dev --profile dev up -d --build
-
-# 2) Run DB migrations
 docker compose exec api-dev alembic upgrade head
-
-# 3) Seed dummy data (idempotent)
 docker compose exec api-dev python scripts/seed.py
-
-# 4) Hit endpoints
 curl -k https://branchloans.com/health
 curl -k https://branchloans.com/api/loans
 ```
 
-Note: In Windows PowerShell, `curl` may be an alias for `Invoke-WebRequest`. Use `curl.exe -k https://branchloans.com/health`.
+PowerShell note: use `curl.exe` if `curl` is aliased.
 
-## Configuration
+## Multi-environment (single compose file)
 
-See `.env.example` for supported variables.
+Environments are implemented using Compose profiles and `.env.<env>` files.
 
-### Switching environments
+### Switch environments
 
 ```bash
-# Development
+docker compose down --remove-orphans
+
 docker compose --env-file .env.dev --profile dev up -d --build
-
-# Staging
-docker compose down --remove-orphans
 docker compose --env-file .env.staging --profile staging up -d --build
-
-# Production (local simulation)
-docker compose down --remove-orphans
 docker compose --env-file .env.prod --profile prod up -d --build
 ```
 
-### Environment differences
+### What differs per environment
 
-- `dev`: hot reload via bind mount + Flask `--debug`; DB exposed on host port `DB_PORT_DEV`.
-- `staging`: gunicorn, medium-ish container limits.
-- `prod`: gunicorn with JSON access logs (`gunicorn.conf.py`), larger limits, DB persisted in `db_data_prod` volume.
+- `dev`: Flask debug server, bind-mount for hot reload, Postgres exposed on host `DB_PORT_DEV`.
+- `staging`: gunicorn, moderate container limits.
+- `prod`: gunicorn with JSON access logs (`gunicorn.conf.py`), larger limits, Postgres persisted via `db_data_prod` volume.
 
-## API
+## Environment variables
 
-- GET `/health` → `{ "status": "ok" }`
-- GET `/api/loans` → list all loans
-- GET `/api/loans/:id` → get loan by id
-- POST `/api/loans` → create loan (status defaults to `pending`)
+Defined in `.env.example`.
 
-Example create:
-```bash
-curl -k -X POST https://branchloans.com/api/loans \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "borrower_id": "usr_india_999",
-    "amount": 12000.50,
-    "currency": "INR",
-    "term_months": 6,
-    "interest_rate_apr": 24.0
-  }'
-```
+API/DB:
+- `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB`: database credentials and DB name.
+- `DB_PORT_DEV`: host port mapping for `db-dev` (container stays on 5432).
 
-- GET `/api/stats` → aggregate stats: totals, avg, grouped by status/currency.
+Nginx:
+- `HTTPS_PORT`: host port for HTTPS (default 443).
 
-## Development
+Gunicorn (staging/prod):
+- `GUNICORN_WORKERS_STAGING`: workers for `api-staging`.
+- `GUNICORN_WORKERS_PROD`, `GUNICORN_THREADS_PROD`, `GUNICORN_TIMEOUT_PROD`, `GUNICORN_LOG_LEVEL_PROD`: prod tuning.
 
-- App entrypoint: `wsgi.py` (`wsgi:app`)
-- Flask app factory: `app/__init__.py`
-- Models: `app/models.py`
-- Migrations: `alembic/`
-
-## Notes
-
-- Amounts are validated server-side (0 < amount ≤ 50000).
-- No authentication for this prototype.
+Note: `DATABASE_URL` is set inside Compose for each `api-<env>` container.
 
 ## CI/CD (GitHub Actions)
 
 Workflow: `.github/workflows/ci.yml`
 
-- On pull requests: runs tests, builds the Docker image, and runs a Trivy vulnerability scan (fails on `CRITICAL`).
-- On `main` pushes: runs the same stages and then pushes the image to GitHub Container Registry (GHCR).
+Triggers:
+- Pull requests: test + build + security scan (no push).
+- Push to `main`: test + build + security scan + push to GHCR.
 
-Security checks:
-- `hadolint` validates `Dockerfile` best practices.
-- Trivy scans both OS and Python library vulnerabilities and produces a CycloneDX SBOM artifact.
-
-Image tags:
-- `ghcr.io/<owner>/<repo>:<git-sha>`
-- `ghcr.io/<owner>/<repo>:latest` (main only)
+Stages:
+- Test: installs `requirements-dev.txt` and runs `pytest -q`.
+- Lint: runs `hadolint` on `Dockerfile`.
+- Build: builds the image tagged as `ghcr.io/<owner>/<repo>:<sha>`.
+- Scan: Trivy scans OS + Python library vulnerabilities; fails on `CRITICAL`.
+- SBOM: Trivy emits a CycloneDX SBOM artifact.
+- Push (main only): pushes `:<sha>` and `:latest`.
 
 Secrets:
-- Uses the built-in `GITHUB_TOKEN` to authenticate to GHCR (no registry password committed to the repo).
+- Uses GitHub’s `GITHUB_TOKEN` for GHCR login; no registry credentials are stored in the repo.
 
-## Security hardening
+## Design decisions
 
-- API image uses a multi-stage build and runs as a non-root user.
-- Build context is restricted via `.dockerignore` (e.g., avoids copying `certs/`, tests, and git metadata into the image).
-- Nginx runs as an unprivileged container (host `443` maps to container `8443`).
-- Staging/prod containers drop Linux capabilities, enable `no-new-privileges`, and use a read-only root filesystem with `tmpfs` for writable paths.
+- Nginx terminates TLS so the API container can stay HTTP-only and simple.
+- Single `docker-compose.yml` with profiles avoids duplicate configs for dev/staging/prod.
+- Health checks + `depends_on: condition: service_healthy` reduce “race on startup”.
+- Container hardening focuses on least-privilege (non-root image, dropped caps, read-only FS where safe).
+
+Trade-offs:
+- Self-signed certs cause browser warnings.
+- “Prod” here is a local simulation (not a full production platform with real certs/ingress/secrets manager).
+
+With more time:
+- Add real integration tests (API + DB) in CI.
+- Add secrets management guidance (e.g., GitHub Encrypted Secrets + environment protection rules).
+- Add observability (structured app logs everywhere, metrics, tracing).
 
 ## Troubleshooting
 
-```bash
-# Container status + health
-docker compose ps
+Quick checks:
 
-# Logs
+```bash
+docker compose ps
+curl -k https://branchloans.com/health
+```
+
+Common issues:
+- HTTPS doesn’t resolve: hosts entry missing or wrong.
+- TLS errors: cert files missing in `certs/` or not readable by Nginx.
+- Port conflicts: change `HTTPS_PORT` or `DB_PORT_DEV` in the chosen `.env.<env>`.
+- Startup issues: inspect logs:
+
+```bash
 docker compose logs -f nginx-dev
 docker compose logs -f api-dev
-
-# If switching profiles, clean orphans
-docker compose down --remove-orphans
-
-# Verify HTTPS locally
-curl -k https://branchloans.com/health
+docker compose logs -f db-dev
 ```

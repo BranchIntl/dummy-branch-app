@@ -1,7 +1,4 @@
 services:
-  # -----------------
-  # Development
-  # -----------------
   nginx-dev:
     image: nginxinc/nginx-unprivileged:1.27-alpine
     profiles: ["dev"]
@@ -65,9 +62,6 @@ services:
       - ./:/app
     command: flask --app wsgi:app --debug run --host=0.0.0.0 --port=8000
 
-  # -----------------
-  # Staging
-  # -----------------
   nginx-staging:
     image: nginxinc/nginx-unprivileged:1.27-alpine
     profiles: ["staging"]
@@ -137,9 +131,6 @@ services:
     cap_drop:
       - ALL
 
-  # -----------------
-  # Production (local simulation)
-  # -----------------
   nginx-prod:
     image: nginxinc/nginx-unprivileged:1.27-alpine
     profiles: ["prod"]
