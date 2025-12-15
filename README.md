@@ -24,9 +24,9 @@ Mermaid diagram (source: `ARCHITECTURE.mmd`):
 
 ```mermaid
 flowchart LR
-	B[Browser] -->|HTTPS :443| N[Nginx\nnginx-<env>]
-	N -->|HTTP :8000| A[Loan API\napi-<env>]
-	A -->|Postgres :5432| D[(PostgreSQL\ndb-<env>)]
+	B[Browser] -->|HTTPS :443| N[Nginx nginx-<env>]
+	N -->|HTTP :8000| A[Loan API api-<env>]
+	A -->|Postgres :5432| D[(PostgreSQL db-<env>)]
 
 	subgraph Docker_Compose[docker compose]
 		N
