@@ -195,3 +195,6 @@ If you are using Podman (or an external compose provider) and see mount permissi
 
 - Quick signal in logs: `permission denied` while reading `/etc/nginx/certs/...`.
 - Fix: add `:Z` to the bind mounts for `./certs` and `./nginx/default.conf.template` in `docker-compose.yml` (SELinux systems only).
+
+
+Different Branch
